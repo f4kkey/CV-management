@@ -1,5 +1,3 @@
-import hashlib
-import json
 import logging
 import shutil
 import time
@@ -22,20 +20,6 @@ MAX_ACTIVE_JOBS = 4
 queue_lock = Lock()
 executor = ThreadPoolExecutor(max_workers=1)
 
-
-def source_hash(path: Path) -> str:
-    with path.open("rb") as source:
-        return hashlib.file_digest(source, "sha256").hexdigest()
-
-
-def save_json(path: Path, value: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(
-        json.dumps(value, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    temporary.replace(path)
 
 def get_file_info(ident: str) -> tuple[str, str] | None:
     with SessionLocal() as db:
@@ -159,21 +143,9 @@ def process(ident: str, source: Path) -> None:
                 "The reader found no usable text in this file."
             )
 
-        reader_output = folder / "reader" / f"{ident}.json"
-        save_json(
-            reader_output,
-            {
-                "status": "ok",
-                "identity": {
-                    "source": source_hash(source),
-                },
-                "document": document.model_dump(mode="json"),
-            },
-        )
-
         update_job(ident, status="extracting")
 
-        profile = extract_profile(ident, source, reader_output)
+        profile = extract_profile(document)
 
         update_job(
             ident,

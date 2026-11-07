@@ -76,9 +76,9 @@ def test_upload_list_original_and_result(app_client, monkeypatch):
         model_dump=lambda mode: {"pages": []},
     )
 
-    def fake_extract(ident, source, reader_output):
-        assert reader_output.exists()
-        assert extraction.get_job(ident)["status"] == "extracting"
+    def fake_extract(received_document):
+        assert received_document is document
+        assert extraction.get_job(job["id"])["status"] == "extracting"
         return CvProfile.model_validate(
             {"personal_information": {"full_name": "JESSICA CLAIRE"}}
         )

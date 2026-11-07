@@ -21,7 +21,9 @@ services:
     environment:
       DATA_DIR: /app/data
       MINIO_ENDPOINT: minio:9000
-      MODEL_API_URL: http://host.docker.internal:8100
+      VLLM_BASE_URL: http://host.docker.internal:8100/v1
+      VLLM_MODEL_NAME: qwen2.5-1.5b
+      VLLM_API_KEY: local-vllm-key
       PYTHONUNBUFFERED: "1"
     depends_on:
       - minio

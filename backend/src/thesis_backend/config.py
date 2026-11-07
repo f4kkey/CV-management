@@ -15,10 +15,13 @@ class Settings(BaseSettings):
         env_file=BACKEND_ROOT / ".env",
         extra="ignore",
     )
-    
+
     database_url: str
-    model_api_url: str = "http://127.0.0.1:8100"
-    model_api_key: str
+    vllm_base_url: str = "http://127.0.0.1:8100/v1"
+    vllm_model_name: str = "qwen2.5-1.5b"
+    vllm_api_key: str = "local-vllm-key"
+    vllm_timeout_seconds: int = 600
+    vllm_max_concurrency: int = 4
     minio_endpoint: str = "127.0.0.1:9000"
     minio_access_key: str
     minio_secret_key: str
