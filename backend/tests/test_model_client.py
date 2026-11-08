@@ -19,6 +19,7 @@ def line(number, text, section=None, section_id=None):
 
 
 def test_extract_profile_calls_vllm_and_checks_source(monkeypatch):
+    monkeypatch.setattr(settings, "extraction_task_mode", "sections")
     document = SourceDocument(
         pages=[
             SourcePage(
@@ -45,7 +46,14 @@ def test_extract_profile_calls_vllm_and_checks_source(monkeypatch):
             pass
 
         def json(self):
-            return {"choices": [{"message": {"content": json.dumps(self.content)}}]}
+            return {
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {"content": json.dumps(self.content)},
+                    }
+                ]
+            }
 
     def fake_post(url, **kwargs):
         calls.append((url, kwargs))
@@ -61,7 +69,20 @@ def test_extract_profile_calls_vllm_and_checks_source(monkeypatch):
             )
         return Response({"skills": ["Python", "hallucinated"]})
 
-    monkeypatch.setattr(model_client.httpx, "post", fake_post)
+    class FakeClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+        def post(self, url, **kwargs):
+            return fake_post(url, **kwargs)
+
+    monkeypatch.setattr(model_client.httpx, "Client", FakeClient)
     profile = model_client.extract_profile(document)
 
     assert profile.personal_information.full_name == "JESSICA CLAIRE"

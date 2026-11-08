@@ -72,7 +72,12 @@ def test_upload_list_original_and_result(app_client, monkeypatch):
     assert len(client.get("/api/extractions").json()) == 1
 
     document = SimpleNamespace(
-        pages=[SimpleNamespace(lines=["text"])],
+        pages=[
+            SimpleNamespace(
+                lines=["text"],
+                source_method="native:plain_text",
+            )
+        ],
         model_dump=lambda mode: {"pages": []},
     )
 

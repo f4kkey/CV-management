@@ -132,46 +132,47 @@ def process(ident: str, source: Path) -> None:
 
     try:
         update_job(ident, status="reading")
-
-        document = extract_document(
-            source,
-            ocr_dpi=settings.ocr_dpi,
-        )
+        reader_started = time.monotonic()
+        document = extract_document(source, ocr_dpi=settings.ocr_dpi)
+        reader_seconds = time.monotonic() - reader_started
 
         if not any(page.lines for page in document.pages):
-            raise ValueError(
-                "The reader found no usable text in this file."
-            )
+            raise ValueError("The reader found no usable text in this file.")
 
         update_job(ident, status="extracting")
-
+        inference_started = time.monotonic()
         profile = extract_profile(document)
+        inference_seconds = time.monotonic() - inference_started
+        total_seconds = time.monotonic() - started_at
+
+        logging.info(
+            "Extraction complete: id=%s pages=%d reader=%.3fs "
+            "inference_and_postprocess=%.3fs total=%.3fs methods=%s",
+            ident,
+            len(document.pages),
+            reader_seconds,
+            inference_seconds,
+            total_seconds,
+            sorted({page.source_method for page in document.pages}),
+        )
 
         update_job(
             ident,
             status="complete",
             profile=profile.model_dump(mode="json"),
-            seconds=round(time.monotonic() - started_at, 2),
+            seconds=round(total_seconds, 2),
         )
-
     except Exception:
-        logging.exception(
-            "Extraction failed for upload %s",
-            ident,
-        )
-
+        logging.exception("Extraction failed for upload %s", ident)
         update_job(
             ident,
             status="failed",
-            error=(
-                "Extraction failed. "
-                "Check the backend terminal for details."
-            ),
+            error="Extraction failed. Check the backend terminal for details.",
             seconds=round(time.monotonic() - started_at, 2),
         )
-
     finally:
         shutil.rmtree(folder, ignore_errors=True)
+
 
 
 def shutdown() -> None:

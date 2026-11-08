@@ -1,27 +1,80 @@
-"""Native PyMuPDF reading with RapidOCR-only fallback."""
+"""Native PyMuPDF reading with RapidOCR and layout-aware fallback."""
 from __future__ import annotations
+
 import os
 import re
+from functools import lru_cache
+from io import BytesIO
 from pathlib import Path
 from typing import Any
+
+from PIL import Image
+
+from thesis_backend.config import settings
 from thesis_backend.schemas.extraction import SourceDocument, SourceLine, SourcePage
+from thesis_backend.services.layout_detector import (
+    SmartResumeLayoutDetector,
+    hierarchical_order,
+)
+
 
 
 SECTION_HEADINGS = {
-    'summary': {'summary', 'professional summary', 'profile', 'objective', 'career objective', 'about me'},
-    'work_experience': {'experience', 'work experience','professional experience', 'employment', 'employment history','work history',},
-    'education': {'education', 'academic background', 'qualifications'},
-    'skills': {'skills', 'technical skills', 'core skills', 'core competencies', 'highlights', 'technical expertise'},
-    'coursework': {'coursework', 'relevant coursework', 'courses', 'relevant courses'},
-    'awards': {'awards', 'honors', 'honours', 'awards and honors', 'honors and awards', 'achievements'},
-    'certifications': {'certifications', 'certificates', 'licenses and certifications', 'professional certifications'},
-    'projects': {'projects', 'personal projects', 'academic projects', 'selected projects'},
-    'languages': {'languages', 'spoken languages'},
-    'research': {'research', 'research experience'},
-    'publications': {'publications'},
-    'links': {'links', 'social links'},
-    'contact': {'contact', 'contact information', 'personal information'},
+    "summary": {
+        "summary", "professional summary", "career summary", "executive summary",
+        "profile", "personal profile", "professional profile", "overview",
+        "about", "about me",
+    },
+    "work_experience": {
+        "experience", "work experience", "professional experience", "employment",
+        "employment history", "work history", "career history",
+        "professional background", "employment experience", "relevant experience",
+        "career experience", "internships", "internship experience",
+    },
+    "education": {
+        "education", "academic background", "academic qualifications",
+        "educational background", "education and training", "academic history",
+        "qualifications",
+    },
+    "skills": {
+        "skills", "skill", "technical skills", "core skills", "key skills",
+        "competencies", "core competencies", "skills and competencies",
+        "professional skills", "technical expertise", "areas of expertise",
+        "expertise", "technologies", "tools and technologies", "tech stack",
+        "highlights",
+    },
+    "projects": {
+        "projects", "project", "project experience", "personal projects",
+        "academic projects", "selected projects", "key projects",
+        "notable projects", "relevant projects", "project portfolio", "portfolio",
+    },
+    "certifications": {
+        "certifications", "certificates", "licenses", "professional certifications",
+        "licenses and certifications", "certifications and licenses", "credentials",
+    },
+    "languages": {
+        "languages", "language", "language skills", "language proficiency",
+        "foreign languages", "spoken languages",
+    },
+    "awards": {
+        "awards", "honors", "honours", "awards and honors", "honors and awards",
+        "achievements",
+    },
+    "coursework": {
+        "coursework", "relevant coursework", "courses", "relevant courses",
+    },
+    "research": {"research", "research experience"},
+    "publications": {"publications"},
+    "volunteering": {"volunteering", "volunteer experience", "community"},
+    "activities": {
+        "activities", "additional activities", "extracurricular activities",
+    },
+    "references": {"references"},
+    "affiliations": {"affiliations", "memberships"},
+    "links": {"links", "social links"},
+    "contact": {"contact", "contact information", "personal information"},
 }
+
 
 
 def _normalize_heading(text: str) -> str:
@@ -206,19 +259,92 @@ def _box_bounds(box: Any, scale: float = 1.0) -> tuple[float, float, float, floa
         return None
 
 
-def _ocr_page_lines(image_bytes: bytes, page_number: int, dpi: int, runtime: Any,
-                    page_width: float | None = None) -> list[SourceLine]:
-    candidates: list[tuple[str, tuple[float, float, float, float] | None, float | None]] = []
-    scale = dpi / 72
+def _ocr_page_lines(
+    image_bytes: bytes,
+    page_number: int,
+    dpi: int,
+    runtime: Any,
+    layout_runtime: Any | None,
+) -> tuple[list[SourceLine], str, str | None]:
     result = runtime(image_bytes)
     texts = list(result.txts or ())
-    boxes = getattr(result, 'boxes', None)
-    scores = getattr(result, 'scores', None)
+    boxes = getattr(result, "boxes", None)
+    scores = getattr(result, "scores", None)
+    candidates = []
+
     for index, text in enumerate(texts):
         box = boxes[index] if boxes is not None and index < len(boxes) else None
         score = scores[index] if scores is not None and index < len(scores) else None
-        candidates.append((text, _box_bounds(box, scale) if box is not None else None, float(score) if score is not None else None))
-    return _ordered_source_lines(candidates, page_number, 'ocr:rapidocr', page_width)
+        candidates.append(
+            (
+                index,
+                text.strip(),
+                _box_bounds(box),
+                float(score) if score is not None else None,
+            )
+        )
+    candidates = [candidate for candidate in candidates if candidate[1]]
+
+    warning = None
+    regions = []
+    if layout_runtime is not None:
+        try:
+            with Image.open(BytesIO(image_bytes)) as opened:
+                regions = layout_runtime.detect(opened.convert("RGB"))
+        except Exception as error:
+            warning = (
+                f"Page {page_number}: layout detection failed: "
+                f"{type(error).__name__}: {error}"
+            )
+
+    ordered, region_count = hierarchical_order(
+        candidates,
+        regions,
+        minimum_text_density=settings.layout_min_text_density,
+    )
+    method = (
+        "ocr:rapidocr+smartresume-yolov10"
+        if region_count
+        else "ocr:rapidocr+coordinate-order"
+    )
+    scale = dpi / 72
+
+    lines = []
+    for reading_order, (candidate, column) in enumerate(ordered, start=1):
+        original_order, text, box, confidence = candidate
+        stored_box = (
+            tuple(value / scale for value in box)
+            if box is not None
+            else None
+        )
+        lines.append(
+            SourceLine(
+                line_id=f"P{page_number}-L{reading_order:03d}",
+                page=page_number,
+                text=text,
+                bbox=stored_box,
+                source_method=method,
+                confidence=confidence,
+                original_order=original_order,
+                reading_order=reading_order,
+                column=column,
+            )
+        )
+    return label_sections(lines), method, warning
+
+
+@lru_cache(maxsize=1)
+def _load_layout_engine():
+    if not settings.layout_enabled:
+        return None
+    path = settings.layout_model_path
+    if not path.is_file():
+        raise FileNotFoundError(f"Layout model not found: {path}")
+    return SmartResumeLayoutDetector(
+        str(path),
+        confidence=settings.layout_confidence,
+        target_size=settings.layout_target_size,
+    )
 
 
 def extract_document(
@@ -227,6 +353,7 @@ def extract_document(
     ocr_dpi: int = 200,
     force_ocr: bool = False,
     ocr_runtime: Any | None = None,
+    layout_runtime: Any | None = None,
 ) -> SourceDocument:
     """Read explicit UTF-8 text paths, or route PDF pages through native text/OCR."""
     if not isinstance(pdf, bytes) and Path(pdf).suffix.lower() in {".txt", ".md"}:
@@ -259,6 +386,7 @@ def extract_document(
         maximum_pages = int(os.getenv("CV_MAX_PAGES", "20"))
         if len(document) > maximum_pages:
             raise ValueError(f"PDF exceeds CV_MAX_PAGES ({maximum_pages})")
+        layout_load_attempted = layout_runtime is not None
         for page_number, page in enumerate(document, 1):
             native_lines = _native_page_lines(page, page_number)
             native_text = "\n".join(line.text for line in native_lines)
@@ -267,17 +395,29 @@ def extract_document(
                 source_method = "native:pymupdf"
             else:
                 ocr_runtime = ocr_runtime or _load_ocr_engine()
+                if not layout_load_attempted:
+                    layout_load_attempted = True
+                    try:
+                        layout_runtime = _load_layout_engine()
+                    except Exception as error:
+                        warnings.append(
+                            "Layout model unavailable; using coordinate ordering: "
+                            f"{type(error).__name__}: {error}"
+                        )
+                        layout_runtime = None
+
                 _check_render_size(page, ocr_dpi)
                 matrix = pymupdf.Matrix(ocr_dpi / 72, ocr_dpi / 72)
                 image = page.get_pixmap(matrix=matrix, alpha=False).tobytes("png")
-                lines = _ocr_page_lines(
+                lines, source_method, layout_warning = _ocr_page_lines(
                     image,
                     page_number,
                     ocr_dpi,
                     ocr_runtime,
-                    page.rect.width,
+                    layout_runtime,
                 )
-                source_method = "ocr:rapidocr"
+                if layout_warning:
+                    warnings.append(layout_warning)
                 if not lines:
                     warnings.append(f"Page {page_number}: OCR returned no text")
             pages.append(

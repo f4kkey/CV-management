@@ -1,5 +1,5 @@
 from pathlib import Path
-
+from typing import Literal
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
@@ -15,6 +15,16 @@ class Settings(BaseSettings):
         env_file=BACKEND_ROOT / ".env",
         extra="ignore",
     )
+    
+    layout_enabled: bool = True
+    layout_model_path: Path = BACKEND_ROOT.parent / "models" / "smartresume-yolov10.onnx"
+    layout_confidence: float = 0.50
+    layout_target_size: int = 640
+    layout_min_text_density: float = 0.075
+
+    extraction_task_mode: Literal["document", "sections"] = "document"
+    extraction_task_max_characters: int = 5000
+    extraction_task_overlap_lines: int = 2
 
     database_url: str
     vllm_base_url: str = "http://127.0.0.1:8100/v1"

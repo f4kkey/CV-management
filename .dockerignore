@@ -1,5 +1,6 @@
 .git
 .models
+models
 **/.venv
 **/.env
 **/__pycache__
