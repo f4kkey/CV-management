@@ -1,22 +1,20 @@
 """CV extraction orchestration over vLLM's OpenAI-compatible API."""
 
-import copy
 import json
 import logging
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 from jsonschema import Draft7Validator
 
 from thesis_backend.config import settings
+from thesis_backend.schemas.adapter_extraction import adapter_extraction_schema
 from thesis_backend.schemas.extraction import CvProfile, SourceDocument
+from thesis_backend.services.adapter_mapper import map_adapter_payload
+from thesis_backend.services.contact_extractor import extract_contacts
 from thesis_backend.services.extraction_post_process import copy_profile
 from thesis_backend.services.extraction_tasks import ExtractionTask, build_tasks
-from thesis_backend.schemas.adapter_extraction import adapter_extraction_schema
-from thesis_backend.services.adapter_mapper import map_adapter_payload
-import time
-
-from thesis_backend.services.contact_extractor import extract_contacts
 
 logger = logging.getLogger(__name__)
 
@@ -35,110 +33,6 @@ Keep every employer, role, date and description in the same record.
 Extract skills, projects, languages and certificates only from their explicit named section or inline label.
 For about, job expectations and record descriptions, select global source-line ranges instead of writing prose.
 Return all supported items and no explanations."""
-
-ARRAY_LIMITS = {
-    "skills": 64,
-    "work_experience": 16,
-    "education": 10,
-    "projects": 16,
-    "certifications": 16,
-    "languages": 12,
-    "awards": 16,
-    "technologies": 32,
-    "emails": 8,
-    "phones": 8,
-}
-
-def extraction_schema() -> dict:
-    original = CvProfile.model_json_schema()
-    bounds = {
-        "type": "array",
-        "items": {"type": "integer"},
-        "minItems": 2,
-        "maxItems": 2,
-    }
-    ignored = {
-        "schema_version",
-        "evidence",
-        "normalized_name",
-        "extraction_warnings",
-        "is_current",
-    }
-
-    def convert(node, field=None):
-        if "$ref" in node:
-            definition = original["$defs"][node["$ref"].split("/")[-1]]
-            return convert(definition, field)
-        if "anyOf" in node:
-            return {
-                "anyOf": [convert(part, field) for part in node["anyOf"]]
-            }
-        if node.get("type") == "object":
-            properties = {}
-            for key, child in node["properties"].items():
-                if key in ignored:
-                    continue
-                if key == "summary" or (
-                    key == "description" and child.get("type") != "array"
-                ):
-                    properties[key + "_line_range"] = copy.deepcopy(bounds)
-                elif key == "description":
-                    properties["description_line_ranges"] = {
-                        "type": "array",
-                        "items": copy.deepcopy(bounds),
-                        "maxItems": 3,
-                    }
-                elif key == "skills":
-                    properties[key] = {
-                        "type": "array",
-                        "items": {"type": "string", "maxLength": 512},
-                        "maxItems": ARRAY_LIMITS["skills"],
-                    }
-                else:
-                    properties[key] = convert(child, key)
-            return {
-                "type": "object",
-                "properties": properties,
-                "additionalProperties": False,
-            }
-        if node.get("type") == "array":
-            return {
-                "type": "array",
-                "items": convert(node["items"]),
-                "maxItems": ARRAY_LIMITS.get(field, 20),
-            }
-        if node.get("type") == "string":
-            result = {"type": "string", "maxLength": 512}
-            if "enum" in node:
-                result["enum"] = node["enum"]
-            return result
-        return {
-            key: value
-            for key, value in node.items()
-            if key in {"type", "enum"}
-        }
-
-    return convert(original)
-
-
-
-def format_task_source(task: ExtractionTask) -> str:
-    output = []
-    previous_group = None
-    for global_number, line in task.indexed_lines:
-        group = (line.page, line.column, line.section, line.section_id)
-        if group != previous_group:
-            output.append(
-                "--- "
-                f"page={line.page} "
-                f"column={line.column} "
-                f"section={line.section or 'unknown'} "
-                "---"
-            )
-            previous_group = group
-        output.append(f"[{global_number}] {line.text}")
-    return "\n".join(output)
-
 
 def build_task_messages(task: ExtractionTask) -> list[dict[str, str]]:
     source = "\n".join(line.text for _, line in task.indexed_lines)
@@ -251,7 +145,7 @@ def extract_profile(document: SourceDocument) -> CvProfile:
     started = time.monotonic()
     tasks = build_tasks(
         document,
-        extraction_schema(),
+        adapter_extraction_schema(),
         settings.extraction_task_mode,
     )
     if not tasks:
@@ -277,7 +171,8 @@ def extract_profile(document: SourceDocument) -> CvProfile:
             ]
             for task, future in zip(tasks, futures):
                 try:
-                    payloads.append(future.result())
+                    adapter_payload = future.result()
+                    payloads.append(map_adapter_payload(adapter_payload))
                     logger.info(
                         "Extraction task complete: task=%s section=%s",
                         task.name,

@@ -28,9 +28,18 @@ def extract_contacts(document: SourceDocument) -> dict:
 
     phones = []
     for value in PHONE.findall(header):
-        digits = re.sub(r"\D", "", value)
+        cleaned = value.strip()
+
+        # A CV date range is not a telephone number.
+        if re.fullmatch(
+            r"(?:19|20)\d{2}\s*[-–—]\s*(?:19|20)\d{2}",
+            cleaned,
+        ):
+            continue
+
+        digits = re.sub(r"\D", "", cleaned)
         if 7 <= len(digits) <= 15:
-            phones.append(value.strip())
+            phones.append(cleaned)
     phones = _unique(phones)
 
     linkedin = _unique(LINKEDIN.findall(header))

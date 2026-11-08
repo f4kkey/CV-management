@@ -1,8 +1,30 @@
-FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim AS builder
 
-ENV UV_LINK_MODE=copy \
-    UV_COMPILE_BYTECODE=1 \
-    PATH="/app/.venv/bin:$PATH"
+ENV UV_LINK_MODE=copy
+
+WORKDIR /app
+
+COPY backend/pyproject.toml backend/uv.lock ./
+
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync \
+        --frozen \
+        --no-dev \
+        --no-install-project
+
+COPY backend /app
+
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync \
+        --frozen \
+        --no-dev
+
+
+FROM python:3.12-slim-bookworm AS runtime
+
+ENV PATH="/app/.venv/bin:$PATH" \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
 
 WORKDIR /app
 
@@ -13,9 +35,7 @@ RUN apt-get update \
         libxcb1 \
     && rm -rf /var/lib/apt/lists/*
 
-COPY backend /app
-
-RUN uv sync --frozen --no-dev
+COPY --from=builder /app /app
 
 EXPOSE 8000
 

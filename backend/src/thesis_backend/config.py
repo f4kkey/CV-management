@@ -22,13 +22,13 @@ class Settings(BaseSettings):
     layout_target_size: int = 640
     layout_min_text_density: float = 0.075
 
-    extraction_task_mode: Literal["document", "sections"] = "document"
+    extraction_task_mode: Literal["document"] = "document"
     extraction_task_max_characters: int = 5000
     extraction_task_overlap_lines: int = 2
 
     database_url: str
     vllm_base_url: str = "http://127.0.0.1:8100/v1"
-    vllm_model_name: str = "qwen2.5-1.5b"
+    vllm_model_name: str = "cv-document-lora" #cv-document-lora / qwen2.5-1.5b
     vllm_api_key: str = "local-vllm-key"
     vllm_timeout_seconds: int = 600
     vllm_max_concurrency: int = 4

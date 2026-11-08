@@ -50,17 +50,14 @@ DOCUMENT_TASK_FIELDS = {
 }
 
 TOKEN_LIMITS = {
-    "contact": 256,
-    "links": 256,
-    "summary": 256,
+    "contact_header": 256,
+    "about": 256,
+    "experiences": 1024,
+    "educations": 768,
     "skills": 384,
-    "languages": 256,
-    "awards": 384,
-    "certifications": 512,
-    "education": 768,
     "projects": 768,
-    "work_experience": 1024,
-    "core_unsectioned": 1024,
+    "certificates": 512,
+    "languages": 256,
 }
 
 
@@ -208,8 +205,9 @@ def build_tasks(
     complete_schema: dict,
     mode: str,
 ) -> list[ExtractionTask]:
-    if mode == "document":
-        return build_document_tasks(document, complete_schema)
-    if mode == "sections":
-        return build_section_tasks(document, complete_schema)
-    raise ValueError(f"Unknown extraction task mode: {mode}")
+    if mode != "document":
+        raise ValueError(
+            "The Qwen2.5 document adapter supports document mode only"
+        )
+
+    return build_document_tasks(document, complete_schema)

@@ -1,6 +1,8 @@
+import pytest
+
+from thesis_backend.schemas.adapter_extraction import adapter_extraction_schema
 from thesis_backend.schemas.extraction import SourceDocument, SourceLine, SourcePage
 from thesis_backend.services.extraction_tasks import build_tasks
-from thesis_backend.services.model_client import extraction_schema
 
 
 def make_document():
@@ -48,12 +50,29 @@ def make_document():
 
 
 def test_document_mode_repeats_full_source_for_each_field_group():
-    tasks = build_tasks(make_document(), extraction_schema(), "document")
-    assert len(tasks) == 9
+    tasks = build_tasks(
+        make_document(),
+        adapter_extraction_schema(),
+        "document",
+    )
+    assert len(tasks) == 8
     assert all(len(task.indexed_lines) == 3 for task in tasks)
+    assert {task.name for task in tasks} == {
+        "contact_header",
+        "about",
+        "experiences",
+        "educations",
+        "skills",
+        "projects",
+        "certificates",
+        "languages",
+    }
 
 
-def test_sections_mode_limits_skill_task_to_skill_section():
-    tasks = build_tasks(make_document(), extraction_schema(), "sections")
-    skill = next(task for task in tasks if task.name == "skills")
-    assert [line.text for _, line in skill.indexed_lines] == ["Skills", "Python"]
+def test_sections_mode_is_rejected_for_document_adapter():
+    with pytest.raises(ValueError, match="supports document mode only"):
+        build_tasks(
+            make_document(),
+            adapter_extraction_schema(),
+            "sections",
+        )

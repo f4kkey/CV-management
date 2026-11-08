@@ -67,10 +67,6 @@ def map_adapter_payload(payload: dict) -> dict:
                     "institution": row.get("name"),
                     "degree": row.get("degree"),
                     "field_of_study": row.get("programme"),
-                    "location": (
-                        row.get("location")
-                        or row.get("country_name")
-                    ),
                     "start_date": row.get("date_from"),
                     "end_date": row.get("date_to"),
                 }.items()

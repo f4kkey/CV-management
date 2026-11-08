@@ -1,5 +1,5 @@
 from pydantic import BaseModel, ConfigDict, Field
-
+import copy
 
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -78,3 +78,113 @@ class AdapterProfile(StrictModel):
     languages: list[AdapterLanguage] = Field(default_factory=list)
     certificates: list[AdapterCertificate] = Field(default_factory=list)
     projects: list[AdapterProject] = Field(default_factory=list)
+    
+    
+ARRAY_LIMITS = {
+    "skills": 64,
+    "experiences": 16,
+    "educations": 10,
+    "projects": 16,
+    "certificates": 16,
+    "languages": 12,
+    "used_technologies": 32,
+    "industries": 16,
+    "work_modes": 8,
+    "employment_types": 8,
+    "employment_durations": 8,
+}
+
+LINE_RANGE = {
+    "type": "array",
+    "items": {"type": "integer", "minimum": 1},
+    "minItems": 2,
+    "maxItems": 2,
+}
+
+
+def adapter_extraction_schema() -> dict:
+    original = AdapterProfile.model_json_schema()
+
+    def convert(node: dict, field: str | None = None) -> dict:
+        if "$ref" in node:
+            definition_name = node["$ref"].split("/")[-1]
+            return convert(original["$defs"][definition_name], field)
+
+        if "anyOf" in node:
+            return {
+                "anyOf": [
+                    convert(option, field)
+                    for option in node["anyOf"]
+                ]
+            }
+
+        if node.get("type") == "object":
+            model_name = node.get("title")
+            properties = {}
+
+            for key, child in node.get("properties", {}).items():
+                if (
+                    model_name == "AdapterProfile"
+                    and key in {"about", "job_expectations"}
+                ):
+                    properties[f"{key}_line_range"] = copy.deepcopy(
+                        LINE_RANGE
+                    )
+                    continue
+
+                if (
+                    model_name == "AdapterExperience"
+                    and key == "description"
+                ):
+                    properties["description_line_ranges"] = {
+                        "type": "array",
+                        "items": copy.deepcopy(LINE_RANGE),
+                        "maxItems": 3,
+                    }
+                    continue
+
+                if (
+                    model_name == "AdapterProject"
+                    and key == "summary"
+                ):
+                    properties["summary_line_range"] = copy.deepcopy(
+                        LINE_RANGE
+                    )
+                    continue
+
+                properties[key] = convert(child, key)
+
+            return {
+                "type": "object",
+                "properties": properties,
+                "additionalProperties": False,
+            }
+
+        if node.get("type") == "array":
+            return {
+                "type": "array",
+                "items": convert(node["items"], field),
+                "maxItems": ARRAY_LIMITS.get(field, 20),
+            }
+
+        if node.get("type") == "string":
+            result = {
+                "type": "string",
+                "maxLength": 512,
+            }
+            if "enum" in node:
+                result["enum"] = node["enum"]
+            return result
+
+        return {
+            key: copy.deepcopy(value)
+            for key, value in node.items()
+            if key in {
+                "type",
+                "enum",
+                "minimum",
+                "maximum",
+            }
+        }
+
+    return convert(original)
