@@ -107,3 +107,8 @@ def test_extract_profile_calls_vllm_and_checks_source(monkeypatch):
         call[1]["json"]["response_format"]["type"] == "json_schema"
         for call in calls
     )
+    first_prompt = calls[0][1]["json"]["messages"]
+    assert first_prompt[0]["content"] == model_client.EXTRACTION_POLICY
+    assert "Section: contact_header. Compact JSON, no indentation." in first_prompt[1]["content"]
+    assert "INDEXED SOURCE:\n[1] JESSICA CLAIRE" in first_prompt[1]["content"]
+    assert all(call[1]["json"]["max_tokens"] == 1024 for call in calls)

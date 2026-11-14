@@ -9,7 +9,15 @@ test('upload preview, progress and structured fields on desktop and mobile', asy
     ...job, status: 'complete', seconds: 2, source_url: '/api/extractions/test-job/original',
     profile: {
       personal_information: { full_name: 'JESSICA CLAIRE', emails: ['jessica@example.test'] },
-      skills: [{ raw_name: 'Python' }], work_experience: [], education: [], projects: [],
+      skills: [{ raw_name: 'Python' }],
+      work_experience: [{
+        job_title: 'Software Engineer', company: 'Example Company',
+        start_date: '2020-01-01', end_date: '2022-06-01', is_current: false,
+      }],
+      education: [{
+        institution: 'Example University', degree: 'Bachelor of Science',
+        start_date: '2016-09-01', end_date: '2020-06-01',
+      }], projects: [],
       certifications: [], languages: [], awards: [], summary: null,
       extraction_warnings: ['Rejected personal_information.location: not_supported_by_reader_text']
     },
@@ -31,7 +39,10 @@ test('upload preview, progress and structured fields on desktop and mobile', asy
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export JSON' }).click();
   expect((await download).suggestedFilename()).toBe('sample.json');
-  await expect(page.locator('.results .record')).toHaveCount(0);
+  await expect(page.locator('.results .record')).toHaveCount(2);
+  await expect(page.locator('.results')).toContainText('Software Engineer');
+  await expect(page.locator('.results')).toContainText('2020-01-01');
+  await expect(page.locator('.results')).toContainText('2022-06-01');
   await expect(page.getByText('CV Management', { exact: true })).toBeVisible();
   await expect(page.getByText('Source-check warnings', { exact: false })).toHaveCount(0);
   await expect(page.locator('.progress')).toHaveCount(0);

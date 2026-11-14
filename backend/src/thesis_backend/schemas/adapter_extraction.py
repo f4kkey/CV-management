@@ -127,9 +127,12 @@ def adapter_extraction_schema() -> dict:
                     model_name == "AdapterProfile"
                     and key in {"about", "job_expectations"}
                 ):
-                    properties[f"{key}_line_range"] = copy.deepcopy(
-                        LINE_RANGE
-                    )
+                    properties[f"{key}_line_range"] = {
+                        "anyOf": [
+                            copy.deepcopy(LINE_RANGE),
+                            {"type": "null"},
+                        ]
+                    }
                     continue
 
                 if (

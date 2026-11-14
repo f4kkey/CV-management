@@ -7,7 +7,10 @@ const labels = {
   personal_information: 'Personal information', full_name: 'Full name', emails: 'Email',
   phones: 'Phone', linkedin_url: 'LinkedIn', portfolio_url: 'Portfolio',
   work_experience: 'Work experience', field_of_study: 'Field of study',
-  raw_name: 'Skill', is_current: 'Current position',
+  raw_name: 'Skill', job_title: 'Job title', company: 'Employer',
+  institution: 'Institution', degree: 'Degree', location: 'Location',
+  start_date: 'Start date', end_date: 'End date', issue_date: 'Issued',
+  expiration_date: 'Expires', is_current: 'Current position',
 };
 const label = key => labels[key] || key.replaceAll('_', ' ').replace(/^./, c => c.toUpperCase());
 const hidden = new Set(['schema_version', 'evidence', 'normalized_name', 'extraction_warnings']);

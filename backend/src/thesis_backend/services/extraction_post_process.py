@@ -14,6 +14,65 @@ STRICT_SECTION_ROOTS = {
     "projects",
 }
 
+DATE_FIELDS = {"start_date", "end_date", "issue_date", "expiration_date"}
+MONTHS = {
+    name: number
+    for number, names in enumerate(
+        (
+            (),
+            ("january", "jan"),
+            ("february", "feb"),
+            ("march", "mar"),
+            ("april", "apr"),
+            ("may",),
+            ("june", "jun"),
+            ("july", "jul"),
+            ("august", "aug"),
+            ("september", "sep", "sept"),
+            ("october", "oct"),
+            ("november", "nov"),
+            ("december", "dec"),
+        )
+    )
+    for name in names
+}
+MONTH_PATTERN = "|".join(sorted(MONTHS, key=len, reverse=True))
+
+
+def dates_in(text):
+    """Return explicit (year, month, day) values without guessing dates."""
+    found = []
+    for match in re.finditer(r"\b((?:19|20)\d{2})[-/.](0?[1-9]|1[0-2])(?:[-/.](0?[1-9]|[12]\d|3[01]))?\b", text):
+        found.append((int(match[1]), int(match[2]), int(match[3]) if match[3] else None))
+    for match in re.finditer(
+        rf"\b({MONTH_PATTERN})\.?\s+(?:(0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?[,]?\s+)?((?:19|20)\d{{2}})\b",
+        text,
+        re.IGNORECASE,
+    ):
+        found.append((int(match[3]), MONTHS[match[1].casefold()], int(match[2]) if match[2] else None))
+    for match in re.finditer(r"\b(0?[1-9]|1[0-2])[-/.]((?:19|20)\d{2})\b", text):
+        found.append((int(match[2]), int(match[1]), None))
+    for match in re.finditer(r"\b((?:19|20)\d{2})\b", text):
+        year = int(match[1])
+        if not any(item[0] == year for item in found):
+            found.append((year, None, None))
+    return found
+
+
+def dates_equivalent(candidate, source):
+    proposed = dates_in(candidate)
+    observed = dates_in(source)
+    for year, month, day in proposed:
+        for source_year, source_month, source_day in observed:
+            if year != source_year:
+                continue
+            if month is not None and month != source_month:
+                continue
+            if day not in (None, 1) and day != source_day:
+                continue
+            return True
+    return False
+
 
 def allowed_sections(path):
     root = path.split("[", 1)[0].split(".", 1)[0]
@@ -82,6 +141,7 @@ def copy_profile(raw, document):
 
     lines = source_lines(document)
     indexed = [(line, *folded_source(line.text)) for line in lines]
+    line_positions = {line.line_id: index for index, line in enumerate(lines)}
     schema = CvProfile.model_json_schema()
     audit = []
 
@@ -270,6 +330,31 @@ def copy_profile(raw, document):
                 )
                 return joined[start:end]
 
+        field = path.rsplit(".", 1)[-1]
+        if field in DATE_FIELDS:
+            root = path.split("[", 1)[0]
+            expected_section = {
+                "work_experience": "work_experience",
+                "education": "education",
+                "certifications": "certifications",
+            }.get(root)
+            for line in lines:
+                if expected_section and line.section not in {None, expected_section}:
+                    continue
+                if dates_equivalent(value, line.text):
+                    audit.append(
+                        {
+                            "field": path,
+                            "line_id": line.line_id,
+                            "page": line.page,
+                            "section": line.section,
+                            "column": line.column,
+                            "kind": "date_equivalent",
+                            "source_text": line.text,
+                        }
+                    )
+                    return value
+
         # ponytail: recover only explicit year-prefixed award titles. Richer
         # award evidence should use a structured source-reference format.
         prefix = re.fullmatch(
@@ -335,9 +420,41 @@ def copy_profile(raw, document):
                 return None
             result, accepted = [], []
             for index, item in enumerate(value):
+                checkpoint = len(audit)
                 child = clean(node["items"], item, f"{path}[{index}]")
                 if child is None or child == {}:
                     continue
+                if path == "work_experience" and child.get("job_title"):
+                    prefix = f"{path}[{index}]"
+                    evidence = audit[checkpoint:]
+                    title_entry = next(
+                        (
+                            entry for entry in evidence
+                            if entry["field"] == prefix + ".job_title"
+                            and entry["kind"] == "source_value"
+                            and entry.get("line_id")
+                        ),
+                        None,
+                    )
+                    title_is_line = False
+                    company_is_near = False
+                    if title_entry:
+                        title_position = line_positions[title_entry["line_id"]]
+                        source_line = lines[title_position].text.strip(" \t,.;:|-–—")
+                        title_is_line = (
+                            folded_source(source_line)[0]
+                            == folded_source(child["job_title"])[0]
+                        )
+                        company_is_near = any(
+                            entry["field"] == prefix + ".company"
+                            and entry["kind"] == "source_value"
+                            and entry.get("line_id") in line_positions
+                            and abs(line_positions[entry["line_id"]] - title_position) <= 1
+                            for entry in evidence
+                        )
+                    if not title_is_line and not company_is_near:
+                        note(prefix, "rejected", "job_title_not_record_header")
+                        continue
                 if path in {"skills", "awards"}:
                     candidate = child.get("raw_name") if isinstance(child, dict) else child
                     key = folded_source(candidate)[0].strip()

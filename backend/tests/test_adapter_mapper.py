@@ -46,10 +46,14 @@ def test_adapter_payload_maps_to_public_schema():
     experience = result["work_experience"][0]
     assert experience["company"] == "Example Company"
     assert experience["job_title"] == "Developer"
+    assert experience["start_date"] == "2020"
+    assert experience["end_date"] == "2022"
     assert experience["description_line_ranges"] == [[10, 12]]
 
     education = result["education"][0]
     assert education["institution"] == "Example University"
+    assert education["start_date"] == "2016"
+    assert education["end_date"] == "2020"
     assert "location" not in education
 
     project = result["projects"][0]
