@@ -17,7 +17,7 @@ class ExtractionTask:
 
 
 DOCUMENT_TASK_FIELDS = {
-    "contact_header": (
+    "basic_profile": (
         "first_name",
         "last_name",
         "date_of_birth",
@@ -25,14 +25,29 @@ DOCUMENT_TASK_FIELDS = {
         "phone",
         "desired_position",
         "address",
+        "about_line_range",
+        "skills",
+        "languages",
+        "certificates",
+        "job_expectations_line_range",
+        "min_salary",
+        "max_salary",
+        "ready_to_relocation",
+        "work_modes",
+        "employment_types",
+        "employment_durations",
+        "hobbies",
     ),
-    "about": ("about_line_range",),
-    "experiences": ("experiences", "job_experience"),
-    "educations": ("educations",),
-    "skills": ("skills",),
-    "projects": ("projects",),
-    "certificates": ("certificates",),
-    "languages": ("languages",),
+    "experiences": (
+        "experiences",
+        "job_experience",
+    ),
+    "educations": (
+        "educations",
+    ),
+    "projects": (
+        "projects",
+    ),
 }
 
 TOKEN_LIMIT = 1024
@@ -67,7 +82,7 @@ def build_document_tasks(
     if not indexed:
         return []
 
-    return [
+    tasks = [
         ExtractionTask(
             name=name,
             section_id="full-document",
@@ -79,6 +94,26 @@ def build_document_tasks(
         for name, fields in DOCUMENT_TASK_FIELDS.items()
     ]
 
+    assigned = [
+        field
+        for task in tasks
+        for field in task.fields
+    ]
+    expected = set(complete_schema["properties"])
+
+    if len(assigned) != len(set(assigned)):
+        raise ValueError("A schema field is assigned to multiple tasks")
+
+    missing = expected - set(assigned)
+    extra = set(assigned) - expected
+    if missing or extra:
+        raise ValueError(
+            f"Task/schema mismatch: missing={sorted(missing)}, "
+            f"extra={sorted(extra)}"
+        )
+
+    return tasks
+
 def build_tasks(
     document: SourceDocument,
     complete_schema: dict,
@@ -86,7 +121,7 @@ def build_tasks(
 ) -> list[ExtractionTask]:
     if mode != "document":
         raise ValueError(
-            "The Qwen2.5 document adapter supports document mode only"
+            "The trained CV adapter supports document mode only"
         )
 
     return build_document_tasks(document, complete_schema)

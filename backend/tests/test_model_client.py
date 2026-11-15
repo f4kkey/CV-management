@@ -65,15 +65,10 @@ def test_extract_profile_calls_vllm_and_checks_source(monkeypatch):
                     "first_name": "JESSICA",
                     "last_name": "CLAIRE",
                     "email": "jessica@example.com",
-                }
-            )
-        if "skills" in properties:
-            return Response(
-                {
                     "skills": [
                         {"skill_name": "Python"},
                         {"skill_name": "hallucinated"},
-                    ]
+                    ],
                 }
             )
         return Response({})
@@ -101,14 +96,30 @@ def test_extract_profile_calls_vllm_and_checks_source(monkeypatch):
         "skills[1].raw_name" in warning
         for warning in profile.extraction_warnings
     )
-    assert len(calls) == 8
+    assert len(calls) == 4
     assert all(call[0] == settings.vllm_base_url + "/chat/completions" for call in calls)
     assert all(
         call[1]["json"]["response_format"]["type"] == "json_schema"
         for call in calls
     )
-    first_prompt = calls[0][1]["json"]["messages"]
-    assert first_prompt[0]["content"] == model_client.EXTRACTION_POLICY
-    assert "Section: contact_header. Compact JSON, no indentation." in first_prompt[1]["content"]
-    assert "INDEXED SOURCE:\n[1] JESSICA CLAIRE" in first_prompt[1]["content"]
+    basic_call = next(
+        call
+        for call in calls
+        if "first_name"
+        in call[1]["json"]["response_format"]["json_schema"]["schema"][
+            "properties"
+        ]
+    )
+    basic_prompt = basic_call[1]["json"]["messages"]
+    assert basic_prompt[0]["content"] == model_client.EXTRACTION_POLICY
+    assert (
+        "Section: basic_profile. Compact JSON, no indentation."
+        in basic_prompt[1]["content"]
+    )
+    assert "INDEXED SOURCE:\n[1] JESSICA CLAIRE" in basic_prompt[1]["content"]
     assert all(call[1]["json"]["max_tokens"] == 1024 for call in calls)
+    assert all(
+        call[1]["json"]["chat_template_kwargs"]
+        == {"enable_thinking": False}
+        for call in calls
+    )

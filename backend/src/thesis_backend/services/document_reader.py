@@ -244,6 +244,7 @@ def _native_page_lines(page: Any, page_number: int) -> list[SourceLine]:
     return _ordered_source_lines(candidates, page_number, "native:pymupdf", page.rect.width)
 
 
+@lru_cache(maxsize=1)
 def _load_ocr_engine():
     from rapidocr import RapidOCR
     return RapidOCR()

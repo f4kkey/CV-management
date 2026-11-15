@@ -14,6 +14,8 @@ from thesis_backend.models import ExtractionJob
 from thesis_backend.database.session import SessionLocal
 from thesis_backend.services.model_client import extract_profile
 
+logger = logging.getLogger("thesis_backend.performance")
+
 ACTIVE_STATUSES = {"queued", "reading", "extracting"}
 MAX_ACTIVE_JOBS = 4
 
@@ -131,6 +133,12 @@ def process(ident: str, source: Path) -> None:
     folder = source.parent
 
     try:
+        logger.info(
+            "Extraction started: id=%s filename=%s bytes=%d",
+            ident,
+            source.name,
+            source.stat().st_size,
+        )
         update_job(ident, status="reading")
         reader_started = time.monotonic()
         document = extract_document(source, ocr_dpi=settings.ocr_dpi)
@@ -139,13 +147,24 @@ def process(ident: str, source: Path) -> None:
         if not any(page.lines for page in document.pages):
             raise ValueError("The reader found no usable text in this file.")
 
+        logger.info(
+            "Reader complete: id=%s seconds=%.3f pages=%d lines=%d "
+            "methods=%s warnings=%d",
+            ident,
+            reader_seconds,
+            len(document.pages),
+            sum(len(page.lines) for page in document.pages),
+            sorted({page.source_method for page in document.pages}),
+            len(getattr(document, "warnings", [])),
+        )
+
         update_job(ident, status="extracting")
         inference_started = time.monotonic()
         profile = extract_profile(document)
         inference_seconds = time.monotonic() - inference_started
         total_seconds = time.monotonic() - started_at
 
-        logging.info(
+        logger.info(
             "Extraction complete: id=%s pages=%d reader=%.3fs "
             "inference_and_postprocess=%.3fs total=%.3fs methods=%s",
             ident,
@@ -163,7 +182,7 @@ def process(ident: str, source: Path) -> None:
             seconds=round(total_seconds, 2),
         )
     except Exception:
-        logging.exception("Extraction failed for upload %s", ident)
+        logger.exception("Extraction failed: id=%s", ident)
         update_job(
             ident,
             status="failed",

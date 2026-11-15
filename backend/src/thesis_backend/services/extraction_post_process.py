@@ -422,7 +422,10 @@ def copy_profile(raw, document):
             for index, item in enumerate(value):
                 checkpoint = len(audit)
                 child = clean(node["items"], item, f"{path}[{index}]")
-                if child is None or child == {}:
+                if child is None or (
+                    isinstance(child, dict)
+                    and not any(value not in (None, "", [], {}) for value in child.values())
+                ):
                     continue
                 if path == "work_experience" and child.get("job_title"):
                     prefix = f"{path}[{index}]"

@@ -61,3 +61,37 @@ def test_normalized_dates_survive_and_description_phrase_is_not_a_job():
         entry.get("reason") == "job_title_not_record_header"
         for entry in audit
     )
+
+
+def test_rejected_project_does_not_leave_an_empty_record():
+    document = SourceDocument(
+        pages=[
+            SourcePage(
+                page=1,
+                width=0,
+                height=0,
+                source_method="native:plain_text",
+                lines=[
+                    source_line(1, "Awards", "awards"),
+                    source_line(2, "Health SES Design Competition", "awards"),
+                    source_line(3, "AIA", "awards"),
+                ],
+            )
+        ]
+    )
+    payload = {
+        "projects": [
+            {
+                "name": "Health SES Design Competition",
+                "technologies": ["AIA"],
+            }
+        ]
+    }
+
+    profile, audit = copy_profile(json.dumps(payload), document)
+
+    assert profile.projects == []
+    assert any(
+        entry.get("reason") == "outside_expected_section"
+        for entry in audit
+    )

@@ -7,6 +7,7 @@ from fastapi.responses import StreamingResponse
 
 from thesis_backend.services import object_storage
 from thesis_backend.config import settings
+from thesis_backend.schemas.extraction import CvProfile
 from thesis_backend.services import extraction as extraction_service
 
 router = APIRouter(
@@ -98,6 +99,26 @@ def get_job(ident: str):
     if job is None:
         raise HTTPException(404, "Extraction not found.",)
     return job
+
+
+@router.patch("/{ident}/profile")
+def update_profile(ident: str, profile: CvProfile):
+    try:
+        UUID(ident)
+    except ValueError:
+        raise HTTPException(404, "Extraction not found.")
+
+    job = extraction_service.get_job(ident)
+    if job is None:
+        raise HTTPException(404, "Extraction not found.")
+    if job["status"] != "complete":
+        raise HTTPException(409, "Only completed extractions can be edited.")
+
+    extraction_service.update_job(
+        ident,
+        profile=profile.model_dump(mode="json"),
+    )
+    return extraction_service.get_job(ident)
 
 
 @router.get("/{ident}/original")

@@ -8,7 +8,7 @@ containers.
 
 ```text
 browser -> frontend :5173 -> backend :8000 -> vLLM :8100
-                              |            -> Qwen2.5 1.5B
+                              |            -> merged Qwen3 0.6B CV model
                               +-> MinIO :9000
                               +-> configured PostgreSQL database
 ```
@@ -32,19 +32,27 @@ Docker backend receives its vLLM URL from `compose.yaml`.
 
 ## Start vLLM
 
-In the first WSL terminal:
+Create the merged checkpoint once after training or replacing the adapter:
+
+```bash
+uv pip install --python ~/.venvs/vllm/bin/python peft accelerate
+~/.venvs/vllm/bin/python scripts/merge_cv_model.py
+```
+
+Then start vLLM in the first WSL terminal:
 
 ```bash
 source ~/.venvs/vllm/bin/activate
 
-vllm serve ~/models/qwen2.5-1.5b \
-  --served-model-name qwen2.5-1.5b \
+vllm serve ~/models/qwen3-cv-4task/merged \
+  --served-model-name cv-document-lora \
   --host 0.0.0.0 \
   --port 8100 \
   --api-key local-vllm-key \
   --gpu-memory-utilization 0.80 \
   --max-model-len 8192 \
-  --max-num-seqs 4
+  --generation-config vllm \
+  --enable-prefix-caching
 ```
 
 Verify it from a second terminal:

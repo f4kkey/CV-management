@@ -20,6 +20,23 @@ const present = value => value !== null && value !== undefined && value !== '' &
     ? Object.entries(value).some(([key, item]) => !hidden.has(key) && present(item))
     : value !== false);
 
+const itemTemplates = {
+  skills: { raw_name: '', normalized_name: null },
+  work_experience: { job_title: null, company: null, location: null, start_date: null, end_date: null, is_current: false, description: [], evidence: null },
+  education: { institution: null, degree: null, field_of_study: null, start_date: null, end_date: null, grade: null, evidence: null },
+  projects: { name: null, description: null, technologies: [], url: null },
+  certifications: { name: null, issuer: null, issue_date: null, expiration_date: null, credential_id: null },
+  languages: { name: '', proficiency: null },
+};
+
+const clone = value => JSON.parse(JSON.stringify(value));
+const duration = seconds => {
+  if (seconds === null || seconds === undefined) return '—';
+  if (seconds < 60) return `${Number(seconds.toFixed(1))} s`;
+  return `${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s`;
+};
+const multiline = new Set(['summary', 'description']);
+
 async function responseJson(response) {
   const data = await response.json();
   if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'The request could not be completed.');
@@ -44,11 +61,57 @@ function Fields({ value }) {
   return <span>{typeof value === 'boolean' ? (value ? 'Yes' : 'No') : String(value ?? 'Not provided')}</span>;
 }
 
+function Editor({ value, onChange, fieldKey, sectionKey }) {
+  if (Array.isArray(value)) {
+    const rootTemplate = fieldKey === sectionKey ? itemTemplates[sectionKey] : null;
+    const objectList = Boolean(rootTemplate) || value.some(item => item && typeof item === 'object');
+    return <div className="editor-list">
+      {value.map((item, index) => <div className={objectList ? 'record editor-record' : 'array-row'} key={index}>
+        <Editor
+          value={item}
+          fieldKey={fieldKey}
+          sectionKey={sectionKey}
+          onChange={next => onChange(value.map((current, itemIndex) => itemIndex === index ? next : current))}
+        />
+        <button className="remove-button" type="button" aria-label={`Remove ${label(fieldKey)} ${index + 1}`} onClick={() => onChange(value.filter((_, itemIndex) => itemIndex !== index))}>×</button>
+      </div>)}
+      <button className="add-button" type="button" onClick={() => onChange([...value, clone(rootTemplate || '')])}>＋ Add {label(fieldKey).replace(/s$/, '')}</button>
+    </div>;
+  }
+  if (value && typeof value === 'object') {
+    return <div className="editor-fields">{Object.entries(value).filter(([key]) => !hidden.has(key)).map(([key, item]) =>
+      <div className="editor-field" key={key}>
+        <span>{label(key)}</span>
+        <Editor value={item} fieldKey={key} sectionKey={sectionKey} onChange={next => onChange({ ...value, [key]: next })} />
+      </div>)}</div>;
+  }
+  if (typeof value === 'boolean') {
+    return <input type="checkbox" checked={value} onChange={event => onChange(event.target.checked)} />;
+  }
+  const control = {
+    value: value ?? '',
+    onChange: event => onChange(event.target.value || null),
+    'aria-label': label(fieldKey),
+  };
+  return multiline.has(fieldKey) ? <textarea rows={4} {...control} /> : <input type="text" {...control} />;
+}
+
 function Status({ value }) {
   return <span className={`status status-${value}`}><i />{label(value)}</span>;
 }
 
-function Results({ job, busy, onDownload }) {
+function Results({ job, busy, onDownload, onSave }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+
+  useEffect(() => {
+    setEditing(false);
+    setDraft(null);
+    setMessage('');
+  }, [job?.id]);
+
   if (!job?.profile) {
     return <div className="empty">
       <div className={`spark-icon ${busy ? 'pulse' : ''}`}>✦</div>
@@ -58,11 +121,38 @@ function Results({ job, busy, onDownload }) {
   }
 
   return <>
-    <div className="result-actions"><Status value={job.status} /><button className="text-button" onClick={onDownload}>Export JSON ↓</button></div>
+    <div className="result-actions">
+      <div className="result-meta"><Status value={job.status} /><span>Extraction time <strong>{duration(job.seconds)}</strong></span></div>
+      <div className="edit-actions">
+        {editing ? <>
+          <button className="secondary compact" type="button" disabled={saving} onClick={() => { setEditing(false); setDraft(null); setMessage(''); }}>Cancel</button>
+          <button className="compact" type="button" disabled={saving} onClick={async () => {
+            setSaving(true);
+            setMessage('');
+            try {
+              await onSave(draft);
+              setEditing(false);
+              setDraft(null);
+              setMessage('Saved');
+            } catch (problem) {
+              setMessage(problem.message);
+            } finally {
+              setSaving(false);
+            }
+          }}>{saving ? 'Saving…' : 'Save changes'}</button>
+        </> : <>
+          <button className="text-button" type="button" onClick={() => { setDraft(clone(job.profile)); setEditing(true); setMessage(''); }}>Edit</button>
+          <button className="text-button" type="button" onClick={onDownload}>Export JSON ↓</button>
+        </>}
+      </div>
+    </div>
+    {message && <p className={message === 'Saved' ? 'save-message' : 'save-message save-error'} role="status">{message}</p>}
     {Object.entries(job.profile).filter(([key]) => !hidden.has(key)).map(([key, value]) =>
       <section className="result-section" key={key}>
         <h3>{label(key)}{Array.isArray(value) && <span className="count">{value.length}</span>}</h3>
-        {present(value) ? <Fields value={value} /> : <p className="missing">Not provided / not extracted</p>}
+        {editing
+          ? <Editor value={draft[key]} fieldKey={key} sectionKey={key} onChange={next => setDraft(current => ({ ...current, [key]: next }))} />
+          : present(value) ? <Fields value={value} /> : <p className="missing">Not provided / not extracted</p>}
       </section>)}
   </>;
 }
@@ -172,6 +262,16 @@ function App() {
     URL.revokeObjectURL(url);
   }
 
+  async function saveProfile(profile) {
+    const updated = await fetch(`/api/extractions/${job.id}/profile`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(profile),
+    }).then(responseJson);
+    setJob(updated);
+    setJobs(current => [updated, ...current.filter(item => item.id !== updated.id)]);
+  }
+
   const previewName = file?.name || job?.filename;
   const previewSource = previewName?.toLowerCase().endsWith('.pdf')
     ? (file || job.source_url)
@@ -227,7 +327,7 @@ function App() {
           </section>
           <section className="panel">
             <div className="panel-heading"><h2>Extracted information</h2></div>
-            <div className="results"><Results job={job} busy={busy} onDownload={download} /></div>
+            <div className="results"><Results job={job} busy={busy} onDownload={download} onSave={saveProfile} /></div>
           </section>
         </div>
       </>}

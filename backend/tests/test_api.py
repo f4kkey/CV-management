@@ -97,6 +97,15 @@ def test_upload_list_original_and_result(app_client, monkeypatch):
     assert result["profile"]["personal_information"]["full_name"] == "JESSICA CLAIRE"
     assert files
 
+    edited = result["profile"]
+    edited["personal_information"]["full_name"] = "Jessica Claire"
+    saved = client.patch(
+        f"/api/extractions/{job['id']}/profile",
+        json=edited,
+    )
+    assert saved.status_code == 200
+    assert saved.json()["profile"]["personal_information"]["full_name"] == "Jessica Claire"
+
 
 @pytest.mark.parametrize(
     ("name", "content", "status"),

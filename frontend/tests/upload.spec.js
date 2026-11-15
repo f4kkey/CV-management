@@ -25,7 +25,13 @@ test('upload preview, progress and structured fields on desktop and mobile', asy
   await page.route('**/api/extractions', route => route.fulfill(
     route.request().method() === 'GET' ? { json: [completed] } : { status: 202, json: job }
   ));
-  await page.route('**/api/extractions/test-job', route => route.fulfill({ json: completed }));
+  let saved = completed;
+  await page.route('**/api/extractions/test-job', route => {
+    if (route.request().method() === 'PATCH') {
+      saved = { ...completed, profile: route.request().postDataJSON() };
+    }
+    return route.fulfill({ json: saved });
+  });
   await page.route('**/api/extractions/test-job/original', route => route.fulfill({ body: 'JESSICA CLAIRE\nPython developer' }));
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'New extraction' })).toBeVisible();
@@ -43,6 +49,12 @@ test('upload preview, progress and structured fields on desktop and mobile', asy
   await expect(page.locator('.results')).toContainText('Software Engineer');
   await expect(page.locator('.results')).toContainText('2020-01-01');
   await expect(page.locator('.results')).toContainText('2022-06-01');
+  await expect(page.locator('.results')).toContainText('Extraction time 2 s');
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await page.getByLabel('Full name').fill('Jessica Claire');
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.locator('.results')).toContainText('Saved');
+  await expect(page.locator('.results')).toContainText('Jessica Claire');
   await expect(page.getByText('CV Management', { exact: true })).toBeVisible();
   await expect(page.getByText('Source-check warnings', { exact: false })).toHaveCount(0);
   await expect(page.locator('.progress')).toHaveCount(0);

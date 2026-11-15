@@ -50,23 +50,23 @@ def make_document():
 
 
 def test_document_mode_repeats_full_source_for_each_field_group():
+    schema = adapter_extraction_schema()
     tasks = build_tasks(
         make_document(),
-        adapter_extraction_schema(),
+        schema,
         "document",
     )
-    assert len(tasks) == 8
+    assert len(tasks) == 4
     assert all(len(task.indexed_lines) == 3 for task in tasks)
     assert {task.name for task in tasks} == {
-        "contact_header",
-        "about",
+        "basic_profile",
         "experiences",
         "educations",
-        "skills",
         "projects",
-        "certificates",
-        "languages",
     }
+    assigned = [field for task in tasks for field in task.fields]
+    assert len(assigned) == len(set(assigned))
+    assert set(assigned) == set(schema["properties"])
 
 
 def test_sections_mode_is_rejected_for_document_adapter():
