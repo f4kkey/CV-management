@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
 import PdfPreview from './PdfPreview';
+import CandidateListPage from './CandidateListPage';
+import CandidateDetailPage from './CandidateDetailPage';
 import './style.css';
 
 const labels = {
@@ -39,7 +42,7 @@ const multiline = new Set(['summary', 'description']);
 
 async function responseJson(response) {
   const data = await response.json();
-  if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'The request could not be completed.');
+  if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : data.detail?.message || 'The request could not be completed.');
   return data;
 }
 
@@ -100,7 +103,7 @@ function Status({ value }) {
   return <span className={`status status-${value}`}><i />{label(value)}</span>;
 }
 
-function Results({ job, busy, onDownload, onSave }) {
+function Results({ job, busy, onDownload, onSave, onAssign, onCreateCandidate }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -146,6 +149,12 @@ function Results({ job, busy, onDownload, onSave }) {
         </>}
       </div>
     </div>
+    {job.candidate_match_status === 'needs_review' && <div className="match-review">
+      <strong>Possible existing candidate</strong>
+      <p>This CV has matching contact details. Assign it to the correct candidate or create a separate profile.</p>
+      <div>{job.candidate_match_ids.map(id => <button key={id} onClick={() => onAssign(id)}>Assign to {id.slice(0, 8)}</button>)}<button className="secondary" onClick={onCreateCandidate}>Create separate candidate</button></div>
+    </div>}
+    {job.candidate_id && <Link className="candidate-result-link" to={`/candidates/${job.candidate_id}`}>Open candidate profile</Link>}
     {message && <p className={message === 'Saved' ? 'save-message' : 'save-message save-error'} role="status">{message}</p>}
     {Object.entries(job.profile).filter(([key]) => !hidden.has(key)).map(([key, value]) =>
       <section className="result-section" key={key}>
@@ -157,7 +166,7 @@ function Results({ job, busy, onDownload, onSave }) {
   </>;
 }
 
-function App() {
+function ExtractionPage() {
   const [view, setView] = useState('upload');
   const [file, setFile] = useState(null);
   const [text, setText] = useState('');
@@ -165,6 +174,8 @@ function App() {
   const [jobs, setJobs] = useState([]);
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
+  const [search, setSearch] = useState('');
+  const [deleting, setDeleting] = useState(null);
   const [connected, setConnected] = useState(false);
   const input = useRef();
   const busy = sending || (job && !finished(job.status));
@@ -262,6 +273,16 @@ function App() {
     URL.revokeObjectURL(url);
   }
 
+  async function resolveCandidate(path, options) {
+    try {
+      const response = await fetch(`/api${path}`, options).then(responseJson);
+      setJob(current => ({ ...current, candidate_id: response.id, candidate_match_status: 'assigned', candidate_match_ids: [] }));
+      setError('');
+    } catch (problem) {
+      setError(problem.message);
+    }
+  }
+
   async function saveProfile(profile) {
     const updated = await fetch(`/api/extractions/${job.id}/profile`, {
       method: 'PATCH',
@@ -272,6 +293,31 @@ function App() {
     setJobs(current => [updated, ...current.filter(item => item.id !== updated.id)]);
   }
 
+  async function deleteJob(selected) {
+    if (!window.confirm(`Delete “${selected.filename}” and its extracted data?`)) return;
+    setDeleting(selected.id);
+    setError('');
+    try {
+      const response = await fetch(`/api/extractions/${selected.id}`, { method: 'DELETE' });
+      if (!response.ok) await responseJson(response);
+      setJobs(current => current.filter(item => item.id !== selected.id));
+      if (job?.id === selected.id) {
+        setFile(null);
+        setText('');
+        setJob(null);
+      }
+    } catch (problem) {
+      setError(problem.message);
+    } finally {
+      setDeleting(null);
+    }
+  }
+
+  const query = search.trim().toLowerCase();
+  const filteredJobs = query
+    ? jobs.filter(item => `${item.filename} ${item.status}`.toLowerCase().includes(query))
+    : jobs;
+
   const previewName = file?.name || job?.filename;
   const previewSource = previewName?.toLowerCase().endsWith('.pdf')
     ? (file || job.source_url)
@@ -281,6 +327,7 @@ function App() {
     <aside className="sidebar">
       <div className="brand"><span>CV</span><strong>CV Management</strong></div>
       <nav aria-label="Main navigation">
+        <Link className="nav-link" to="/candidates"><span>C</span>Candidates</Link>
         <button className={view === 'upload' ? 'active' : ''} onClick={newExtraction}><span>＋</span>New extraction</button>
         <button className={view === 'files' ? 'active' : ''} onClick={() => { setView('files'); loadJobs(); }}><span>▤</span>Files <b>{jobs.length}</b></button>
       </nav>
@@ -297,16 +344,28 @@ function App() {
 
     <main>
       {view === 'files' ? <section className="files-page">
-        <div className="page-heading"><div><span className="eyebrow">DOCUMENT LIBRARY</span><h1>Files and results</h1><p>Open any stored CV to review its source and extracted information.</p></div><button onClick={newExtraction}>＋ Upload CV</button></div>
+        <div className="page-heading"><div><span className="eyebrow">CV LIBRARY</span><h1>Candidate documents</h1><p>Search, review, edit, export or remove stored CVs.</p></div><button onClick={newExtraction}>＋ Upload CV</button></div>
+        <div className="library-toolbar">
+          <label className="search-box">
+            <span>Search</span>
+            <input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search by file name or status" />
+          </label>
+          <span>{filteredJobs.length} of {jobs.length} CVs</span>
+        </div>
+        {error && <div className="error" role="alert">{error}</div>}
         <div className="file-list">
-          <div className="file-list-head"><span>Name</span><span>Status</span><span>Duration</span><span /></div>
-          {jobs.map(item => <button className="file-row" key={item.id} onClick={() => openJob(item)}>
-            <span className="file-name"><i>{item.filename.split('.').pop().toUpperCase()}</i><strong>{item.filename}</strong></span>
+          <div className="file-list-head"><span>Name</span><span>Status</span><span>Duration</span><span>Actions</span></div>
+          {filteredJobs.map(item => <div className="file-row" key={item.id}>
+            <span className="file-name"><strong>{item.filename}</strong></span>
             <Status value={item.status} />
-            <span className="duration">{item.seconds ? `${item.seconds}s` : '—'}</span>
-            <span className="open">Open →</span>
-          </button>)}
+            <span className="duration">{duration(item.seconds)}</span>
+            <span className="row-actions">
+              <button className="text-button" onClick={() => openJob(item)}>Open</button>
+              <button className="delete-button" disabled={!finished(item.status) || deleting === item.id} onClick={() => deleteJob(item)}>{deleting === item.id ? 'Deleting…' : 'Delete'}</button>
+            </span>
+          </div>)}
           {!jobs.length && <div className="library-empty"><span>□</span><h2>No files yet</h2><p>Your uploaded CVs and extraction results will appear here.</p><button onClick={newExtraction}>Upload your first CV</button></div>}
+          {!!jobs.length && !filteredJobs.length && <div className="library-empty"><h2>No matching CVs</h2><p>Try another file name or status.</p></div>}
         </div>
       </section> : <>
         <div className="page-heading"><div><span className="eyebrow">EXTRACTION WORKSPACE</span><h1>{job && !file ? job.filename : 'New extraction'}</h1><p>Upload a CV, compare the original, and review every extracted field.</p></div>{job && <Status value={job.status} />}</div>
@@ -327,12 +386,21 @@ function App() {
           </section>
           <section className="panel">
             <div className="panel-heading"><h2>Extracted information</h2></div>
-            <div className="results"><Results job={job} busy={busy} onDownload={download} onSave={saveProfile} /></div>
+            <div className="results"><Results job={job} busy={busy} onDownload={download} onSave={saveProfile} onAssign={candidate_id => resolveCandidate(`/documents/${job.id}/assign`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ candidate_id }) })} onCreateCandidate={() => resolveCandidate(`/documents/${job.id}/confirm-new-candidate`, { method: 'POST' })} /></div>
           </section>
         </div>
       </>}
     </main>
   </div>;
+}
+
+function App() {
+  return <BrowserRouter><Routes>
+    <Route path="/" element={<CandidateListPage />} />
+    <Route path="/candidates" element={<CandidateListPage />} />
+    <Route path="/candidates/:candidateId" element={<CandidateDetailPage />} />
+    <Route path="/extract" element={<ExtractionPage />} />
+  </Routes></BrowserRouter>;
 }
 
 createRoot(document.getElementById('root')).render(<App />);

@@ -26,14 +26,18 @@ test('upload preview, progress and structured fields on desktop and mobile', asy
     route.request().method() === 'GET' ? { json: [completed] } : { status: 202, json: job }
   ));
   let saved = completed;
+  await page.route('**/api/extractions/test-job/profile', route => {
+    saved = { ...completed, profile: route.request().postDataJSON() };
+    return route.fulfill({ json: saved });
+  });
   await page.route('**/api/extractions/test-job', route => {
-    if (route.request().method() === 'PATCH') {
-      saved = { ...completed, profile: route.request().postDataJSON() };
+    if (route.request().method() === 'DELETE') {
+      return route.fulfill({ status: 204, body: '' });
     }
     return route.fulfill({ json: saved });
   });
   await page.route('**/api/extractions/test-job/original', route => route.fulfill({ body: 'JESSICA CLAIRE\nPython developer' }));
-  await page.goto('/');
+  await page.goto('/extract');
   await expect(page.getByRole('heading', { name: 'New extraction' })).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
   await page.locator('input[type=file]').setInputFiles({ name: 'sample.txt', mimeType: 'text/plain', buffer: Buffer.from('JESSICA CLAIRE\nPython developer') });
@@ -59,9 +63,13 @@ test('upload preview, progress and structured fields on desktop and mobile', asy
   await expect(page.getByText('Source-check warnings', { exact: false })).toHaveCount(0);
   await expect(page.locator('.progress')).toHaveCount(0);
   await page.getByRole('button', { name: /Files/ }).click();
-  await expect(page.getByRole('heading', { name: 'Files and results' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Candidate documents' })).toBeVisible();
+  await page.getByPlaceholder('Search by file name or status').fill('missing');
+  await expect(page.getByRole('heading', { name: 'No matching CVs' })).toBeVisible();
+  await page.getByPlaceholder('Search by file name or status').fill('sample');
   await expect(page.locator('.file-row')).toContainText('sample.txt');
-  await page.locator('.file-row').click();
+  await expect(page.locator('.file-name i')).toHaveCount(0);
+  await page.locator('.file-row').getByRole('button', { name: 'Open' }).click();
   await expect(page.locator('.results')).toContainText('JESSICA CLAIRE');
   await page.locator('.results').evaluate(element => element.scrollTop = 0);
   await page.screenshot({ path: 'test-results/desktop.png', fullPage: true });
@@ -69,6 +77,11 @@ test('upload preview, progress and structured fields on desktop and mobile', asy
   await expect(page.getByRole('heading', { name: 'Extracted information' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: 'test-results/mobile.png', fullPage: true });
+  await page.getByRole('button', { name: /Files/ }).click();
+  page.once('dialog', dialog => dialog.accept());
+  await page.locator('.file-row').getByRole('button', { name: 'Delete' }).click();
+  await expect(page.locator('.file-row')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'No files yet' })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -97,7 +110,7 @@ test('PDF fills the pane as pages without native viewer controls', async ({ page
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/api/health', route => route.fulfill({ json: { status: 'ok' } }));
   await page.route('**/api/extractions', route => route.fulfill({ json: [] }));
-  await page.goto('/');
+  await page.goto('/extract');
   await page.locator('input[type=file]').setInputFiles({ name: 'preview.pdf', mimeType: 'application/pdf', buffer: samplePdf() });
   await expect(page.locator('canvas.pdf-page')).toHaveCount(2);
   await expect.poll(() => page.locator('canvas').first().evaluate(c => c.width)).toBeGreaterThan(300);
