@@ -4,6 +4,8 @@ import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
 import PdfPreview from './PdfPreview';
 import CandidateListPage from './CandidateListPage';
 import CandidateDetailPage from './CandidateDetailPage';
+import JobListPage from './JobListPage';
+import JobDetailPage from './JobDetailPage';
 import './style.css';
 
 const labels = {
@@ -399,6 +401,8 @@ function App() {
     <Route path="/" element={<CandidateListPage />} />
     <Route path="/candidates" element={<CandidateListPage />} />
     <Route path="/candidates/:candidateId" element={<CandidateDetailPage />} />
+    <Route path="/jobs" element={<JobListPage />} />
+    <Route path="/jobs/:jobId" element={<JobDetailPage />} />
     <Route path="/extract" element={<ExtractionPage />} />
   </Routes></BrowserRouter>;
 }

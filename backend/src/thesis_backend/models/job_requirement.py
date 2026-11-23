@@ -13,6 +13,11 @@ if TYPE_CHECKING:
 class JobRequirement(TimestampMixin, Base):
     __tablename__ = "job_requirements"
     __table_args__ = (
+        CheckConstraint(
+            "requirement_type IN ('skill', 'work_experience', 'education', "
+            "'language', 'certification', 'location', 'availability', 'custom')",
+            name="ck_requirements_type",
+        ),
         CheckConstraint("importance BETWEEN 1 AND 5", name="ck_requirements_importance"),
         CheckConstraint("position >= 0", name="ck_requirements_position"),
     )
@@ -22,7 +27,7 @@ class JobRequirement(TimestampMixin, Base):
         ForeignKey("jobs.id", ondelete="CASCADE"),
         index=True,
     )
-    requirement_type: Mapped[str] = mapped_column(String(50))
+    requirement_type: Mapped[str] = mapped_column(String(50), index=True)
     value: Mapped[dict[str, Any] | list[Any] | str | int | float | bool] = mapped_column(JSON)
     importance: Mapped[int] = mapped_column(default=3)
     required: Mapped[bool] = mapped_column(Boolean, default=False)

@@ -1,0 +1,145 @@
+import React, { useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { api, jsonOptions } from './api';
+import CandidateShell from './CandidateShell';
+
+const blankRequirement = {
+  category: 'skill', label: '', description: '', required: false, weight: 3,
+  minimum_value: null, target_value: null, evidence_policy: 'profile', position: 0,
+};
+const categories = ['skill', 'work_experience', 'education', 'language', 'certification', 'location', 'availability', 'custom'];
+const emptyToNull = value => value === '' ? null : value;
+
+function JobForm({ job, onSave, disabled }) {
+  const [draft, setDraft] = useState(job);
+  useEffect(() => setDraft(job), [job]);
+  const field = (name, value) => setDraft(current => ({ ...current, [name]: value }));
+  return <form className="detail-card job-form" onSubmit={event => { event.preventDefault(); onSave({
+    title: draft.title,
+    department: emptyToNull(draft.department),
+    description: draft.description,
+    location: emptyToNull(draft.location),
+    employment_type: emptyToNull(draft.employment_type),
+    minimum_experience: emptyToNull(draft.minimum_experience),
+    maximum_experience: emptyToNull(draft.maximum_experience),
+  }); }}>
+    <div className="card-heading"><h2>Job information</h2><button disabled={disabled}>Save job</button></div>
+    <div className="form-grid">
+      <label>Title<input required value={draft.title} onChange={event => field('title', event.target.value)} /></label>
+      <label>Department<input value={draft.department || ''} onChange={event => field('department', event.target.value)} /></label>
+      <label>Location<input value={draft.location || ''} onChange={event => field('location', event.target.value)} /></label>
+      <label>Employment type<input value={draft.employment_type || ''} onChange={event => field('employment_type', event.target.value)} placeholder="Full-time, contract…" /></label>
+      <label>Minimum experience<input type="number" min="0" step="0.5" value={draft.minimum_experience ?? ''} onChange={event => field('minimum_experience', event.target.value === '' ? '' : Number(event.target.value))} /></label>
+      <label>Maximum experience<input type="number" min="0" step="0.5" value={draft.maximum_experience ?? ''} onChange={event => field('maximum_experience', event.target.value === '' ? '' : Number(event.target.value))} /></label>
+      <label className="wide-field">Description<textarea value={draft.description} onChange={event => field('description', event.target.value)} /></label>
+    </div>
+  </form>;
+}
+
+function RequirementForm({ initial, onSave, onCancel, disabled }) {
+  const [draft, setDraft] = useState(initial);
+  useEffect(() => setDraft(initial), [initial]);
+  const field = (name, value) => setDraft(current => ({ ...current, [name]: value }));
+  return <form className="requirement-form" onSubmit={event => { event.preventDefault(); onSave({
+    category: draft.category,
+    label: draft.label,
+    description: draft.description,
+    required: draft.required,
+    weight: draft.weight,
+    minimum_value: emptyToNull(draft.minimum_value),
+    target_value: emptyToNull(draft.target_value),
+    evidence_policy: draft.evidence_policy,
+    position: draft.position,
+  }); }}>
+    <div className="form-grid">
+      <label>Category<select value={draft.category} onChange={event => field('category', event.target.value)}>{categories.map(item => <option key={item} value={item}>{item.replaceAll('_', ' ')}</option>)}</select></label>
+      <label>Label<input required value={draft.label} onChange={event => field('label', event.target.value)} placeholder="Python, English, 3 years backend…" /></label>
+      <label>Weight (1–5)<input type="number" min="1" max="5" value={draft.weight} onChange={event => field('weight', Number(event.target.value))} /></label>
+      <label>Target value<input value={draft.target_value || ''} onChange={event => field('target_value', event.target.value)} placeholder="Advanced, professional…" /></label>
+      <label>Minimum value<input type="number" min="0" step="0.5" value={draft.minimum_value ?? ''} onChange={event => field('minimum_value', event.target.value === '' ? '' : Number(event.target.value))} /></label>
+      <label>Evidence source<select value={draft.evidence_policy} onChange={event => field('evidence_policy', event.target.value)}><option value="profile">Candidate profile</option><option value="cv">CV evidence</option><option value="recruiter">Recruiter review</option></select></label>
+      <label className="wide-field">Description<textarea value={draft.description} onChange={event => field('description', event.target.value)} /></label>
+      <label className="check-field"><input type="checkbox" checked={draft.required} onChange={event => field('required', event.target.checked)} /> Required requirement</label>
+    </div>
+    <div className="editor-actions"><button className="secondary" type="button" onClick={onCancel}>Cancel</button><button disabled={disabled}>Save requirement</button></div>
+  </form>;
+}
+
+export default function JobDetailPage() {
+  const { jobId } = useParams();
+  const [job, setJob] = useState(null);
+  const [editingRequirement, setEditingRequirement] = useState(null);
+  const [addingRequirement, setAddingRequirement] = useState(false);
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  async function load() {
+    try { setJob(await api(`/jobs/${jobId}`)); setError(''); }
+    catch (problem) { setError(problem.message); }
+  }
+  useEffect(() => { load(); }, [jobId]);
+
+  async function action(path, options = { method: 'POST' }) {
+    setSaving(true);
+    try { setJob(await api(`/jobs/${jobId}${path}`, options)); setError(''); }
+    catch (problem) { setError(problem.message); }
+    finally { setSaving(false); }
+  }
+
+  async function saveRequirement(payload) {
+    setSaving(true);
+    const path = editingRequirement ? `/requirements/${editingRequirement.id}` : '/requirements';
+    const method = editingRequirement ? 'PATCH' : 'POST';
+    try {
+      await api(`/jobs/${jobId}${path}`, jsonOptions(method, payload));
+      setAddingRequirement(false); setEditingRequirement(null); await load();
+    } catch (problem) { setError(problem.message); }
+    finally { setSaving(false); }
+  }
+
+  async function removeRequirement(requirement) {
+    if (!window.confirm(`Remove “${requirement.label}”?`)) return;
+    setSaving(true);
+    try { await api(`/jobs/${jobId}/requirements/${requirement.id}`, { method: 'DELETE' }); await load(); }
+    catch (problem) { setError(problem.message); }
+    finally { setSaving(false); }
+  }
+
+  async function moveRequirement(index, change) {
+    const target = index + change;
+    if (target < 0 || target >= job.requirements.length) return;
+    const ids = job.requirements.map(item => item.id);
+    [ids[index], ids[target]] = [ids[target], ids[index]];
+    await action('/requirements/order', jsonOptions('PUT', { requirement_ids: ids }));
+  }
+
+  if (!job) return <CandidateShell><Link className="back-link" to="/jobs">← Jobs</Link>{error ? <div className="error">{error}</div> : <div className="loading-line">Loading job…</div>}</CandidateShell>;
+  const archived = job.status === 'archived';
+  return <CandidateShell>
+    <Link className="back-link" to="/jobs">← Jobs</Link>
+    <div className="job-title"><div><span className={`job-status ${job.status}`}>{job.status}</span><h1>{job.title}</h1><p>{job.department || 'No department'} · {job.location || 'No location'}</p></div><div className="title-actions">
+      {job.status === 'draft' && <button disabled={saving} onClick={() => action('/open')}>Open job</button>}
+      {job.status === 'open' && <><button className="secondary" disabled={saving} onClick={() => action('/pause')}>Pause</button><button disabled={saving} onClick={() => action('/close')}>Close</button></>}
+      {job.status === 'paused' && <><button disabled={saving} onClick={() => action('/open')}>Reopen</button><button className="secondary" disabled={saving} onClick={() => action('/close')}>Close</button></>}
+      {job.status === 'closed' && <button disabled={saving} onClick={() => action('/open')}>Reopen</button>}
+      {archived ? <button disabled={saving} onClick={() => action('/restore')}>Restore</button> : <button className="danger" disabled={saving} onClick={() => action('/archive')}>Archive</button>}
+    </div></div>
+    {error && <div className="error" role="alert">{error}</div>}
+    {archived && <div className="archive-banner">This job is archived. Restore it before editing.</div>}
+    <div className="job-layout">
+      <JobForm job={job} disabled={saving || archived} onSave={payload => action('', jsonOptions('PATCH', payload))} />
+      <section className="detail-card requirements-card">
+        <div className="card-heading"><h2>Requirements</h2><span>{job.requirement_count} total</span><button disabled={saving || archived} onClick={() => { setEditingRequirement(null); setAddingRequirement(true); }}>Add requirement</button></div>
+        {(addingRequirement || editingRequirement) && <RequirementForm initial={editingRequirement || blankRequirement} onSave={saveRequirement} onCancel={() => { setAddingRequirement(false); setEditingRequirement(null); }} disabled={saving} />}
+        <div className="requirement-list">
+          {job.requirements.map((requirement, index) => <article key={requirement.id}>
+            <div className="requirement-weight"><strong>{Math.round(requirement.normalized_weight * 100)}%</strong><small>weight {requirement.weight}/5</small></div>
+            <div><div className="requirement-heading"><span className={requirement.required ? 'required' : 'preferred'}>{requirement.required ? 'Required' : 'Preferred'}</span><small>{requirement.category.replaceAll('_', ' ')}</small></div><h3>{requirement.label}</h3>{requirement.description && <p>{requirement.description}</p>}<small>{requirement.target_value ? `Target: ${requirement.target_value}` : ''}{requirement.minimum_value != null ? ` Minimum: ${requirement.minimum_value}` : ''}</small></div>
+            <div className="requirement-actions"><button className="text-button" disabled={saving || archived || index === 0} onClick={() => moveRequirement(index, -1)}>↑</button><button className="text-button" disabled={saving || archived || index === job.requirements.length - 1} onClick={() => moveRequirement(index, 1)}>↓</button><button className="text-button" disabled={saving || archived} onClick={() => { setAddingRequirement(false); setEditingRequirement(requirement); }}>Edit</button><button className="danger-text" disabled={saving || archived} onClick={() => removeRequirement(requirement)}>Remove</button></div>
+          </article>)}
+          {!job.requirements.length && !addingRequirement && <div className="library-empty"><h2>No requirements yet</h2><p>Add at least one before opening the job.</p></div>}
+        </div>
+      </section>
+    </div>
+  </CandidateShell>;
+}

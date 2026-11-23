@@ -7,6 +7,7 @@ export default function CandidateShell({ children }) {
       <Link className="brand" to="/candidates"><span>CV</span><strong>CV Management</strong></Link>
       <nav aria-label="Main navigation">
         <NavLink className="nav-link" to="/candidates"><span>C</span>Candidates</NavLink>
+        <NavLink className="nav-link" to="/jobs"><span>J</span>Jobs</NavLink>
         <NavLink className="nav-link" to="/extract"><span>+</span>Extraction</NavLink>
       </nav>
       <div className="sidebar-note"><strong>Candidate workspace</strong><span>Review profiles, CV versions, notes and tags.</span></div>

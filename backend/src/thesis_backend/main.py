@@ -11,6 +11,7 @@ from thesis_backend.api.candidates import (
     document_router,
     router as candidates_router,
 )
+from thesis_backend.api.jobs import router as jobs_router
 from thesis_backend.services.object_storage import initialize_bucket
 
 performance_logger = logging.getLogger("thesis_backend.performance")
@@ -44,3 +45,4 @@ app.include_router(health_router, prefix="/api")
 app.include_router(extractions_router, prefix="/api")
 app.include_router(candidates_router, prefix="/api")
 app.include_router(document_router, prefix="/api")
+app.include_router(jobs_router, prefix="/api")

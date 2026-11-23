@@ -42,6 +42,12 @@ def test_fresh_migration_creates_domain_schema(database_path):
         "candidate_notes",
         "candidate_tags",
     }
+    job_indexes = {item["name"] for item in inspect(engine).get_indexes("jobs")}
+    assert {"ix_jobs_title", "ix_jobs_department", "ix_jobs_location"} <= job_indexes
+    requirement_checks = {
+        item["name"] for item in inspect(engine).get_check_constraints("job_requirements")
+    }
+    assert "ck_requirements_type" in requirement_checks
     engine.dispose()
 
 

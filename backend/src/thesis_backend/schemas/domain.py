@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from thesis_backend.schemas.extraction import CvProfile
 
@@ -122,38 +122,144 @@ class DocumentAssignment(DomainModel):
     candidate_id: str
 
 
-class JobCreate(DomainModel):
+JobStatus = Literal["draft", "open", "paused", "closed", "archived"]
+RequirementCategory = Literal[
+    "skill",
+    "work_experience",
+    "education",
+    "language",
+    "certification",
+    "location",
+    "availability",
+    "custom",
+]
+
+
+class JobFields(DomainModel):
     title: str = Field(min_length=1, max_length=255)
-    department: str | None = None
-    description: str = ""
-    location: str | None = None
-    employment_type: str | None = None
+    department: str | None = Field(default=None, max_length=255)
+    description: str = Field(default="", max_length=20000)
+    location: str | None = Field(default=None, max_length=255)
+    employment_type: str | None = Field(default=None, max_length=50)
     minimum_experience: float | None = Field(default=None, ge=0)
     maximum_experience: float | None = Field(default=None, ge=0)
-    status: Literal["draft", "open", "paused", "closed", "archived"] = "draft"
+
+    @field_validator("title", "department", "location", "employment_type")
+    @classmethod
+    def clean_text(cls, value: str | None):
+        if value is None:
+            return None
+        cleaned = " ".join(value.split())
+        if not cleaned:
+            raise ValueError("Value cannot be blank.")
+        return cleaned
+
+    @model_validator(mode="after")
+    def valid_experience_range(self):
+        if (
+            self.minimum_experience is not None
+            and self.maximum_experience is not None
+            and self.maximum_experience < self.minimum_experience
+        ):
+            raise ValueError("Maximum experience cannot be below minimum experience.")
+        return self
 
 
-class JobRead(JobCreate):
-    id: str
-    created_at: datetime
-    updated_at: datetime
-    archived_at: datetime | None
+class JobCreate(JobFields):
+    pass
+
+
+class JobUpdate(DomainModel):
+    title: str | None = Field(default=None, min_length=1, max_length=255)
+    department: str | None = Field(default=None, max_length=255)
+    description: str | None = Field(default=None, max_length=20000)
+    location: str | None = Field(default=None, max_length=255)
+    employment_type: str | None = Field(default=None, max_length=50)
+    minimum_experience: float | None = Field(default=None, ge=0)
+    maximum_experience: float | None = Field(default=None, ge=0)
+
+    @field_validator("title", "department", "location", "employment_type")
+    @classmethod
+    def clean_text(cls, value: str | None):
+        if value is None:
+            return None
+        cleaned = " ".join(value.split())
+        if not cleaned:
+            raise ValueError("Value cannot be blank.")
+        return cleaned
+
+    @model_validator(mode="after")
+    def required_fields_are_not_null(self):
+        if "title" in self.model_fields_set and self.title is None:
+            raise ValueError("Title cannot be null.")
+        if "description" in self.model_fields_set and self.description is None:
+            raise ValueError("Description cannot be null.")
+        return self
 
 
 class JobRequirementCreate(DomainModel):
-    requirement_type: str = Field(min_length=1, max_length=50)
-    value: Any
-    importance: int = Field(default=3, ge=1, le=5)
+    category: RequirementCategory
+    label: str = Field(min_length=1, max_length=255)
+    description: str = Field(default="", max_length=5000)
     required: bool = False
+    weight: int = Field(default=3, ge=1, le=5)
+    minimum_value: float | None = Field(default=None, ge=0)
+    target_value: str | None = Field(default=None, max_length=255)
+    evidence_policy: Literal["profile", "cv", "recruiter"] = "profile"
     position: int = Field(default=0, ge=0)
+
+    @field_validator("label", "target_value")
+    @classmethod
+    def clean_text(cls, value: str | None):
+        if value is None:
+            return None
+        cleaned = " ".join(value.split())
+        if not cleaned:
+            raise ValueError("Value cannot be blank.")
+        return cleaned
+
+
+class JobRequirementUpdate(JobRequirementCreate):
+    pass
 
 
 class JobRequirementRead(JobRequirementCreate):
     id: str
     job_id: str
+    normalized_weight: float
     created_at: datetime
     updated_at: datetime
 
+
+class JobSummary(JobFields):
+    id: str
+    status: JobStatus
+    requirement_count: int
+    created_at: datetime
+    updated_at: datetime
+    archived_at: datetime | None
+
+
+class JobRead(JobSummary):
+    requirements: list[JobRequirementRead] = Field(default_factory=list)
+
+
+class JobPage(DomainModel):
+    items: list[JobSummary]
+    page: int
+    page_size: int
+    total: int
+
+
+class RequirementOrder(DomainModel):
+    requirement_ids: list[str]
+
+    @field_validator("requirement_ids")
+    @classmethod
+    def unique_ids(cls, value: list[str]):
+        if len(value) != len(set(value)):
+            raise ValueError("Requirement IDs must be unique.")
+        return value
 
 class ApplicationCreate(DomainModel):
     candidate_id: str

@@ -16,10 +16,15 @@ from thesis_backend.schemas.domain import (
     CVDocumentRead,
     DocumentAssignment,
     JobCreate,
+    JobPage,
     JobRead,
     JobRequirementCreate,
     JobRequirementRead,
+    JobRequirementUpdate,
+    JobSummary,
+    JobUpdate,
     RankingResultRead,
+    RequirementOrder,
 )
 from thesis_backend.schemas.extraction import CvProfile, SourceDocument
 
@@ -42,9 +47,14 @@ __all__ = [
     "CvProfile",
     "DocumentAssignment",
     "JobCreate",
+    "JobPage",
     "JobRead",
     "JobRequirementCreate",
     "JobRequirementRead",
+    "JobRequirementUpdate",
+    "JobSummary",
+    "JobUpdate",
     "RankingResultRead",
+    "RequirementOrder",
     "SourceDocument",
 ]
