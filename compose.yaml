@@ -22,7 +22,8 @@ services:
       DATA_DIR: /app/data
       MINIO_ENDPOINT: minio:9000
       VLLM_BASE_URL: http://host.docker.internal:8100/v1
-      VLLM_MODEL_NAME: cv-document-lora
+      VLLM_MODEL_NAME: cv-${CV_MODEL_PROFILE:-qwen25}
+      VLLM_MODEL_PROFILE: ${CV_MODEL_PROFILE:-qwen25}
       VLLM_API_KEY: local-vllm-key
       PYTHONUNBUFFERED: "1"
       LAYOUT_ENABLED: "true"

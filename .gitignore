@@ -14,7 +14,7 @@
 .runtime/
 .cache/
 .models/
-models
+/models/
 backend/data/
 
 model-server

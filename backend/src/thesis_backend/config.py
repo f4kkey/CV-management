@@ -9,7 +9,7 @@ class Settings(BaseSettings):
     app_name: str = "CV Management API"
     app_debug: bool = False
     data_dir: Path = BACKEND_ROOT / "data"
-    ocr_dpi: int = 200
+    ocr_dpi: int = 150
 
     model_config = SettingsConfigDict(
         env_file=BACKEND_ROOT / ".env",
@@ -27,8 +27,10 @@ class Settings(BaseSettings):
     extraction_task_overlap_lines: int = 2
 
     database_url: str
+    migration_database_url: str | None = None
     vllm_base_url: str = "http://127.0.0.1:8100/v1"
-    vllm_model_name: str = "cv-document-lora" #cv-document-lora / qwen2.5-1.5b
+    vllm_model_name: str = "cv-qwen25"
+    vllm_model_profile: Literal["qwen25", "qwen3"] = "qwen25"
     vllm_api_key: str = "local-vllm-key"
     vllm_timeout_seconds: int = 600
     vllm_max_concurrency: int = 4

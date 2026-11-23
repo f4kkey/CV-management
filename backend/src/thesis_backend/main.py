@@ -7,9 +7,11 @@ from thesis_backend.services.extraction import shutdown
 from thesis_backend.api.health import router as health_router
 from thesis_backend.config import settings
 from thesis_backend.api.extractions import router as extractions_router
+from thesis_backend.api.candidates import (
+    document_router,
+    router as candidates_router,
+)
 from thesis_backend.services.object_storage import initialize_bucket
-from thesis_backend.database.session import Base, engine
-from thesis_backend.models import ExtractionJob  # noqa: F401
 
 performance_logger = logging.getLogger("thesis_backend.performance")
 performance_logger.handlers.clear()
@@ -27,7 +29,6 @@ logger = logging.getLogger("uvicorn.error")
 async def lifespan(app: FastAPI):
     performance_logger.disabled = False
     logger.info("Starting %s", settings.app_name)
-    Base.metadata.create_all(bind=engine)
     initialize_bucket()
     yield
     logger.info("Stopping %s", settings.app_name)
@@ -41,3 +42,5 @@ app = FastAPI(
 
 app.include_router(health_router, prefix="/api")
 app.include_router(extractions_router, prefix="/api")
+app.include_router(candidates_router, prefix="/api")
+app.include_router(document_router, prefix="/api")

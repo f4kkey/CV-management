@@ -29,6 +29,24 @@ languages means HUMAN spoken or written languages. Programming languages and tec
 
 TASK_POLICY = """Copy only values supported by SOURCE. Preserve source wording and date precision; benchmark representation is handled only by the evaluator. For prose return global line ranges. Do not create records from headings, bullets, courses or awards."""
 
+
+def generation_parameters() -> dict:
+    if settings.vllm_model_profile == "qwen25":
+        return {
+            "temperature": 0.0,
+            "seed": 0,
+            "repetition_penalty": 1.05,
+        }
+    return {
+        "temperature": 0.7,
+        "top_p": 0.8,
+        "top_k": 20,
+        "min_p": 0.0,
+        "seed": 0,
+        "repetition_penalty": 1.05,
+        "chat_template_kwargs": {"enable_thinking": False},
+    }
+
 def build_task_messages(task: ExtractionTask) -> list[dict[str, str]]:
     source = "\n".join(
         f"[{number}] {line.text}" for number, line in task.indexed_lines
@@ -80,29 +98,22 @@ def parse_task_output(raw: str, schema: dict) -> dict:
 def request_task(client: httpx.Client, task: ExtractionTask) -> dict:
     started = time.monotonic()
     try:
-        response = client.post(
-            settings.vllm_base_url.rstrip("/") + "/chat/completions",
-            json={
-                "model": settings.vllm_model_name,
-                "messages": build_task_messages(task),
-                "temperature": 0.7,
-                "top_p": 0.8,
-                "top_k": 20,
-                "min_p": 0.0,
-                "seed": 0,
-                "repetition_penalty": 1.05,
-                "max_tokens": task.max_tokens,
-                "chat_template_kwargs": {
-                    "enable_thinking": False,
-                },
-                "response_format": {
-                    "type": "json_schema",
-                    "json_schema": {
-                        "name": f"cv_{task.name}",
-                        "schema": task.schema,
-                    },
+        request = {
+            "model": settings.vllm_model_name,
+            "messages": build_task_messages(task),
+            "max_tokens": task.max_tokens,
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": f"cv_{task.name}",
+                    "schema": task.schema,
                 },
             },
+            **generation_parameters(),
+        }
+        response = client.post(
+            settings.vllm_base_url.rstrip("/") + "/chat/completions",
+            json=request,
         )
         response.raise_for_status()
         body = response.json()
@@ -191,7 +202,7 @@ def extract_profile(document: SourceDocument) -> CvProfile:
     lines = [line for page in document.pages for line in page.lines]
     logger.info(
         "Model extraction started: mode=%s tasks=%d task_names=%s workers=%d pages=%d "
-        "lines=%d source_characters=%d model=%s",
+        "lines=%d source_characters=%d model=%s profile=%s",
         settings.extraction_task_mode,
         len(tasks),
         [task.name for task in tasks],
@@ -200,6 +211,7 @@ def extract_profile(document: SourceDocument) -> CvProfile:
         len(lines),
         sum(len(line.text) for line in lines),
         settings.vllm_model_name,
+        settings.vllm_model_profile,
     )
     payloads = []
     warnings = []

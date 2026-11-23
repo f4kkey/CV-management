@@ -8,7 +8,7 @@ containers.
 
 ```text
 browser -> frontend :5173 -> backend :8000 -> vLLM :8100
-                              |            -> merged Qwen3 0.6B CV model
+                              |            -> selected merged CV model
                               +-> MinIO :9000
                               +-> configured PostgreSQL database
 ```
@@ -32,11 +32,12 @@ Docker backend receives its vLLM URL from `compose.yaml`.
 
 ## Start vLLM
 
-Create the merged checkpoint once after training or replacing the adapter:
+Create each merged checkpoint once after training or replacing its adapter:
 
 ```bash
 uv pip install --python ~/.venvs/vllm/bin/python peft accelerate
-~/.venvs/vllm/bin/python scripts/merge_cv_model.py
+~/.venvs/vllm/bin/python scripts/merge_cv_model.py qwen25
+~/.venvs/vllm/bin/python scripts/merge_cv_model.py qwen3
 ```
 
 Then start vLLM in the first WSL terminal:
@@ -44,15 +45,10 @@ Then start vLLM in the first WSL terminal:
 ```bash
 source ~/.venvs/vllm/bin/activate
 
-vllm serve ~/models/qwen3-cv-4task/merged \
-  --served-model-name cv-document-lora \
-  --host 0.0.0.0 \
-  --port 8100 \
-  --api-key local-vllm-key \
-  --gpu-memory-utilization 0.80 \
-  --max-model-len 8192 \
-  --generation-config vllm \
-  --enable-prefix-caching
+scripts/start_vllm.sh qwen25
+
+# Or use the Qwen3 model:
+scripts/start_vllm.sh qwen3
 ```
 
 Verify it from a second terminal:
@@ -64,11 +60,19 @@ curl http://127.0.0.1:8100/v1/models \
 
 ## Start the application
 
-With vLLM still running:
+Set the matching backend profile, then start the application:
 
 ```bash
-docker compose up --build
+CV_MODEL_PROFILE=qwen25 docker compose up --build
+
+# Or, when vLLM is running Qwen3:
+CV_MODEL_PROFILE=qwen3 docker compose up --build
 ```
+
+The default is Qwen2.5. Each profile has a matching served name
+(`cv-qwen25` or `cv-qwen3`) so a server/backend mismatch fails clearly instead
+of silently applying the wrong generation settings. Qwen2.5 uses deterministic
+decoding. Qwen3 uses its notebook sampling settings with thinking disabled.
 
 Open <http://localhost:5173>. Backend documentation is available at
 <http://localhost:8000/docs> and MinIO's console at

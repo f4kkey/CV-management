@@ -3,17 +3,19 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
-from thesis_backend.config import settings
 from thesis_backend.database.session import Base
-from thesis_backend.models import ExtractionJob  # noqa: F401
+import thesis_backend.models  # noqa: F401
 
 
 config = context.config
 
-config.set_main_option(
-    "sqlalchemy.url",
-    settings.database_url.replace("%", "%%"),
-)
+if not config.get_main_option("sqlalchemy.url"):
+    from thesis_backend.config import settings
+
+    config.set_main_option(
+        "sqlalchemy.url",
+        (settings.migration_database_url or settings.database_url).replace("%", "%%"),
+    )
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
@@ -27,6 +29,7 @@ def run_migrations_offline() -> None:
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
+        compare_type=True,
     )
 
     with context.begin_transaction():
@@ -47,6 +50,7 @@ def run_migrations_online() -> None:
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
+            compare_type=True,
         )
 
         with context.begin_transaction():

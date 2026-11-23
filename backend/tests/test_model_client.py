@@ -20,6 +20,7 @@ def line(number, text, section=None, section_id=None):
 
 def test_extract_profile_calls_vllm_and_checks_source(monkeypatch):
     monkeypatch.setattr(settings, "extraction_task_mode", "document")
+    monkeypatch.setattr(settings, "vllm_model_profile", "qwen3")
     document = SourceDocument(
         pages=[
             SourcePage(
@@ -123,3 +124,31 @@ def test_extract_profile_calls_vllm_and_checks_source(monkeypatch):
         == {"enable_thinking": False}
         for call in calls
     )
+
+
+def test_qwen25_uses_deterministic_non_thinking_parameters(monkeypatch):
+    monkeypatch.setattr(settings, "vllm_model_profile", "qwen25")
+
+    parameters = model_client.generation_parameters()
+
+    assert parameters == {
+        "temperature": 0.0,
+        "seed": 0,
+        "repetition_penalty": 1.05,
+    }
+
+
+def test_qwen3_uses_its_notebook_parameters(monkeypatch):
+    monkeypatch.setattr(settings, "vllm_model_profile", "qwen3")
+
+    parameters = model_client.generation_parameters()
+
+    assert parameters == {
+        "temperature": 0.7,
+        "top_p": 0.8,
+        "top_k": 20,
+        "min_p": 0.0,
+        "seed": 0,
+        "repetition_penalty": 1.05,
+        "chat_template_kwargs": {"enable_thinking": False},
+    }

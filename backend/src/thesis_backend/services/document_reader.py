@@ -1,14 +1,15 @@
 """Native PyMuPDF reading with RapidOCR and layout-aware fallback."""
 from __future__ import annotations
 
+import logging
 import os
 import re
+import time
 from functools import lru_cache
-from io import BytesIO
 from pathlib import Path
 from typing import Any
 
-from PIL import Image
+import numpy as np
 
 from thesis_backend.config import settings
 from thesis_backend.schemas.extraction import SourceDocument, SourceLine, SourcePage
@@ -17,7 +18,7 @@ from thesis_backend.services.layout_detector import (
     hierarchical_order,
 )
 
-
+logger = logging.getLogger("thesis_backend.performance")
 
 SECTION_HEADINGS = {
     "summary": {
@@ -247,7 +248,15 @@ def _native_page_lines(page: Any, page_number: int) -> list[SourceLine]:
 @lru_cache(maxsize=1)
 def _load_ocr_engine():
     from rapidocr import RapidOCR
-    return RapidOCR()
+    from rapidocr.utils.typings import EngineType
+
+    return RapidOCR(params={
+        "Det.engine_type": EngineType.OPENVINO,
+        "Cls.engine_type": EngineType.OPENVINO,
+        "Rec.engine_type": EngineType.OPENVINO,
+        "EngineConfig.openvino.inference_num_threads": 6,
+        "EngineConfig.openvino.performance_hint": "LATENCY",
+    })
 
 
 def _box_bounds(box: Any, scale: float = 1.0) -> tuple[float, float, float, float] | None:
@@ -261,13 +270,17 @@ def _box_bounds(box: Any, scale: float = 1.0) -> tuple[float, float, float, floa
 
 
 def _ocr_page_lines(
-    image_bytes: bytes,
+    image_rgb: np.ndarray,
     page_number: int,
     dpi: int,
     runtime: Any,
     layout_runtime: Any | None,
 ) -> tuple[list[SourceLine], str, str | None]:
-    result = runtime(image_bytes)
+    started = time.perf_counter()
+    result = runtime(np.ascontiguousarray(image_rgb[:, :, ::-1]))
+    ocr_seconds = time.perf_counter() - started
+
+    prepare_started = time.perf_counter()
     texts = list(result.txts or ())
     boxes = getattr(result, "boxes", None)
     scores = getattr(result, "scores", None)
@@ -285,24 +298,28 @@ def _ocr_page_lines(
             )
         )
     candidates = [candidate for candidate in candidates if candidate[1]]
+    prepare_seconds = time.perf_counter() - prepare_started
 
     warning = None
     regions = []
+    layout_started = time.perf_counter()
     if layout_runtime is not None:
         try:
-            with Image.open(BytesIO(image_bytes)) as opened:
-                regions = layout_runtime.detect(opened.convert("RGB"))
+            regions = layout_runtime.detect(image_rgb)
         except Exception as error:
             warning = (
                 f"Page {page_number}: layout detection failed: "
                 f"{type(error).__name__}: {error}"
             )
+    layout_seconds = time.perf_counter() - layout_started
 
+    ordering_started = time.perf_counter()
     ordered, region_count = hierarchical_order(
         candidates,
         regions,
         minimum_text_density=settings.layout_min_text_density,
     )
+    ordering_seconds = time.perf_counter() - ordering_started
     method = (
         "ocr:rapidocr+smartresume-yolov10"
         if region_count
@@ -310,6 +327,7 @@ def _ocr_page_lines(
     )
     scale = dpi / 72
 
+    assembly_started = time.perf_counter()
     lines = []
     for reading_order, (candidate, column) in enumerate(ordered, start=1):
         original_order, text, box, confidence = candidate
@@ -331,7 +349,23 @@ def _ocr_page_lines(
                 column=column,
             )
         )
-    return label_sections(lines), method, warning
+    lines = label_sections(lines)
+    assembly_seconds = time.perf_counter() - assembly_started
+    logger.info(
+        "Reader OCR stages: page=%d ocr=%.3fs prepare=%.3fs "
+        "layout_detection=%.3fs ordering=%.3fs assembly=%.3fs "
+        "ocr_items=%d regions=%d method=%s",
+        page_number,
+        ocr_seconds,
+        prepare_seconds,
+        layout_seconds,
+        ordering_seconds,
+        assembly_seconds,
+        len(texts),
+        region_count,
+        method,
+    )
+    return lines, method, warning
 
 
 @lru_cache(maxsize=1)
@@ -351,14 +385,19 @@ def _load_layout_engine():
 def extract_document(
     pdf: str | Path | bytes,
     *,
-    ocr_dpi: int = 200,
+    ocr_dpi: int = 150,
     force_ocr: bool = False,
     ocr_runtime: Any | None = None,
     layout_runtime: Any | None = None,
 ) -> SourceDocument:
     """Read explicit UTF-8 text paths, or route PDF pages through native text/OCR."""
+    reader_started = time.perf_counter()
+    source_name = "<bytes>" if isinstance(pdf, bytes) else Path(pdf).name
     if not isinstance(pdf, bytes) and Path(pdf).suffix.lower() in {".txt", ".md"}:
+        input_started = time.perf_counter()
         text = _pdf_bytes(pdf).decode("utf-8-sig")
+        input_seconds = time.perf_counter() - input_started
+        assembly_started = time.perf_counter()
         lines = [
             SourceLine(
                 line_id=f"P1-L{index + 1:03d}",
@@ -371,33 +410,79 @@ def extract_document(
             for index, line in enumerate(text.splitlines())
             if line.strip()
         ]
-        return SourceDocument(pages=[SourcePage(
+        result = SourceDocument(pages=[SourcePage(
             page=1, width=0, height=0, source_method="native:plain_text", lines=label_sections(lines),
         )])
+        logger.info(
+            "Reader finished: source=%s input=%.3fs assembly=%.3fs total=%.3fs "
+            "pages=1 lines=%d method=native:plain_text",
+            source_name,
+            input_seconds,
+            time.perf_counter() - assembly_started,
+            time.perf_counter() - reader_started,
+            len(lines),
+        )
+        return result
+    import_started = time.perf_counter()
     try:
         import pymupdf
     except ImportError as exc:
         raise RuntimeError("PDF extraction requires PyMuPDF") from exc
+    import_seconds = time.perf_counter() - import_started
 
     if not 72 <= ocr_dpi <= 400:
         raise ValueError("OCR DPI must be between 72 and 400")
     pages = []
     warnings = []
-    with pymupdf.open(stream=_pdf_bytes(pdf), filetype="pdf") as document:
+    input_started = time.perf_counter()
+    pdf_bytes = _pdf_bytes(pdf)
+    input_seconds = time.perf_counter() - input_started
+    open_started = time.perf_counter()
+    document = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    open_seconds = time.perf_counter() - open_started
+    logger.info(
+        "Reader opened: source=%s bytes=%d pymupdf_import=%.3fs input=%.3fs "
+        "pdf_open=%.3fs pages=%d ocr_dpi=%d force_ocr=%s",
+        source_name,
+        len(pdf_bytes),
+        import_seconds,
+        input_seconds,
+        open_seconds,
+        len(document),
+        ocr_dpi,
+        force_ocr,
+    )
+    with document:
         maximum_pages = int(os.getenv("CV_MAX_PAGES", "20"))
         if len(document) > maximum_pages:
             raise ValueError(f"PDF exceeds CV_MAX_PAGES ({maximum_pages})")
         layout_load_attempted = layout_runtime is not None
         for page_number, page in enumerate(document, 1):
+            page_started = time.perf_counter()
+            native_started = time.perf_counter()
             native_lines = _native_page_lines(page, page_number)
             native_text = "\n".join(line.text for line in native_lines)
+            native_seconds = time.perf_counter() - native_started
             if not force_ocr and has_usable_text(native_text, minimum_characters=50):
                 lines = native_lines
                 source_method = "native:pymupdf"
+                logger.info(
+                    "Reader page: source=%s page=%d route=native native_extract=%.3fs "
+                    "total=%.3fs lines=%d",
+                    source_name,
+                    page_number,
+                    native_seconds,
+                    time.perf_counter() - page_started,
+                    len(lines),
+                )
             else:
+                engine_started = time.perf_counter()
                 ocr_runtime = ocr_runtime or _load_ocr_engine()
+                engine_seconds = time.perf_counter() - engine_started
+                layout_load_seconds = 0.0
                 if not layout_load_attempted:
                     layout_load_attempted = True
+                    layout_load_started = time.perf_counter()
                     try:
                         layout_runtime = _load_layout_engine()
                     except Exception as error:
@@ -406,10 +491,17 @@ def extract_document(
                             f"{type(error).__name__}: {error}"
                         )
                         layout_runtime = None
+                    layout_load_seconds = time.perf_counter() - layout_load_started
 
+                render_started = time.perf_counter()
                 _check_render_size(page, ocr_dpi)
                 matrix = pymupdf.Matrix(ocr_dpi / 72, ocr_dpi / 72)
-                image = page.get_pixmap(matrix=matrix, alpha=False).tobytes("png")
+                pixmap = page.get_pixmap(matrix=matrix, alpha=False)
+                image = np.frombuffer(pixmap.samples, dtype=np.uint8).reshape(
+                    pixmap.height, pixmap.width, pixmap.n
+                )[:, :, :3]
+                render_seconds = time.perf_counter() - render_started
+                pipeline_started = time.perf_counter()
                 lines, source_method, layout_warning = _ocr_page_lines(
                     image,
                     page_number,
@@ -417,10 +509,27 @@ def extract_document(
                     ocr_runtime,
                     layout_runtime,
                 )
+                pipeline_seconds = time.perf_counter() - pipeline_started
                 if layout_warning:
                     warnings.append(layout_warning)
                 if not lines:
                     warnings.append(f"Page {page_number}: OCR returned no text")
+                logger.info(
+                    "Reader page: source=%s page=%d route=ocr native_probe=%.3fs "
+                    "ocr_engine_load=%.3fs layout_engine_load=%.3fs render=%.3fs "
+                    "ocr_pipeline=%.3fs total=%.3fs image_bytes=%d lines=%d method=%s",
+                    source_name,
+                    page_number,
+                    native_seconds,
+                    engine_seconds,
+                    layout_load_seconds,
+                    render_seconds,
+                    pipeline_seconds,
+                    time.perf_counter() - page_started,
+                    image.nbytes,
+                    len(lines),
+                    source_method,
+                )
             pages.append(
                 SourcePage(
                     page=page_number,
@@ -430,5 +539,19 @@ def extract_document(
                     lines=lines,
                 )
             )
-    return SourceDocument(pages=pages, warnings=warnings)
+    result = SourceDocument(pages=pages, warnings=warnings)
+    logger.info(
+        "Reader finished: source=%s total=%.3fs pymupdf_import=%.3fs input=%.3fs "
+        "pdf_open=%.3fs pages=%d lines=%d warnings=%d methods=%s",
+        source_name,
+        time.perf_counter() - reader_started,
+        import_seconds,
+        input_seconds,
+        open_seconds,
+        len(pages),
+        sum(len(page.lines) for page in pages),
+        len(warnings),
+        sorted({page.source_method for page in pages}),
+    )
+    return result
 

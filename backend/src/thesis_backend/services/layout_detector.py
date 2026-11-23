@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
-import onnxruntime as ort
+from openvino import Core
 from PIL import Image
 
 Box = tuple[float, float, float, float]
@@ -19,47 +19,47 @@ class SmartResumeLayoutDetector:
         confidence: float = 0.50,
         target_size: int = 640,
     ) -> None:
-        options = ort.SessionOptions()
-        options.intra_op_num_threads = 2
-        options.inter_op_num_threads = 1
-        self.session = ort.InferenceSession(
+        self.session = Core().compile_model(
             model_path,
-            sess_options=options,
-            providers=["CPUExecutionProvider"],
+            "CPU",
+            {"INFERENCE_NUM_THREADS": "6", "PERFORMANCE_HINT": "LATENCY"},
         )
-        self.input_name = self.session.get_inputs()[0].name
-        self.output_names = [output.name for output in self.session.get_outputs()]
+        self.input_name = self.session.input(0)
+        self.output_name = self.session.output(0)
         self.confidence = confidence
         self.target_size = target_size
 
-    def detect(self, image: Image.Image) -> list[Region]:
-        image = image.convert("RGB")
-        width, height = image.size
+    def detect(self, image: Image.Image | np.ndarray) -> list[Region]:
+        pixels = (
+            np.asarray(image.convert("RGB"), dtype=np.uint8)
+            if isinstance(image, Image.Image)
+            else np.asarray(image, dtype=np.uint8)
+        )
+        height, width = pixels.shape[:2]
         scale = self.target_size / max(width, height)
-        resized = image.resize(
-            (
-                max(1, round(width * scale)),
-                max(1, round(height * scale)),
+        resized = np.asarray(
+            Image.fromarray(pixels).resize(
+                (
+                    max(1, round(width * scale)),
+                    max(1, round(height * scale)),
+                ),
+                Image.Resampling.BILINEAR,
             ),
-            Image.Resampling.BILINEAR,
+            dtype=np.uint8,
         )
 
         padded = np.zeros(
             (self.target_size, self.target_size, 3),
             dtype=np.uint8,
         )
-        pixels = np.asarray(resized, dtype=np.uint8)
-        padded[: pixels.shape[0], : pixels.shape[1]] = pixels
+        padded[: resized.shape[0], : resized.shape[1]] = resized
         tensor = np.expand_dims(
             np.transpose(padded.astype(np.float32) / 255.0, (2, 0, 1)),
             0,
         )
 
         output = np.asarray(
-            self.session.run(
-                self.output_names,
-                {self.input_name: tensor},
-            )[0]
+            self.session({self.input_name: tensor})[self.output_name]
         )
         if output.ndim == 3 and output.shape[0] == 1:
             output = output[0]

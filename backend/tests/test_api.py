@@ -16,7 +16,12 @@ from thesis_backend.schemas.extraction import CvProfile
 from thesis_backend import main
 from thesis_backend.config import settings
 from thesis_backend.database.session import Base
-from thesis_backend.models import ExtractionJob  # noqa: F401
+from thesis_backend.models import (
+    Candidate,
+    CandidateProfileRevision,
+    CVDocument,
+    ExtractionJob,
+)
 from thesis_backend.services import extraction, object_storage
 
 
@@ -41,7 +46,6 @@ def app_client(monkeypatch):
     monkeypatch.setattr(settings, "data_dir", data_dir)
     monkeypatch.setattr(extraction, "SessionLocal", session)
     monkeypatch.setattr(extraction.executor, "submit", lambda *args: None)
-    monkeypatch.setattr(main, "engine", engine)
     monkeypatch.setattr(main, "initialize_bucket", lambda: None)
     monkeypatch.setattr(main, "shutdown", lambda: None)
     monkeypatch.setattr(
@@ -95,6 +99,13 @@ def test_upload_list_original_and_result(app_client, monkeypatch):
     result = client.get(f"/api/extractions/{job['id']}").json()
     assert result["status"] == "complete"
     assert result["profile"]["personal_information"]["full_name"] == "JESSICA CLAIRE"
+    with extraction.SessionLocal() as db:
+        stored_document = db.get(CVDocument, job["id"])
+        assert stored_document.profile == result["profile"]
+        assert stored_document.candidate.full_name == "JESSICA CLAIRE"
+        assert stored_document.candidate_match_status == "assigned"
+        assert db.get(Candidate, stored_document.candidate_id).profile_source == "extraction"
+        assert db.query(CandidateProfileRevision).one().source_document_id == stored_document.id
     assert files
 
     edited = result["profile"]
@@ -105,6 +116,18 @@ def test_upload_list_original_and_result(app_client, monkeypatch):
     )
     assert saved.status_code == 200
     assert saved.json()["profile"]["personal_information"]["full_name"] == "Jessica Claire"
+
+    assert client.delete(f"/api/extractions/{job['id']}").status_code == 409
+
+
+def test_active_extraction_cannot_be_deleted(app_client):
+    client, files, data_dir = app_client
+    job = upload(client).json()
+    response = client.delete(f"/api/extractions/{job['id']}")
+    assert response.status_code == 409
+    assert client.get(f"/api/extractions/{job['id']}").status_code == 200
+    assert files
+    assert (data_dir / job["id"]).exists()
 
 
 @pytest.mark.parametrize(
@@ -121,9 +144,18 @@ def test_invalid_uploads(app_client, name, content, status):
 
 def test_queue_limit(app_client):
     client, _, _ = app_client
-    for _ in range(4):
-        assert upload(client, content=b"CV").status_code == 202
-    assert upload(client, content=b"CV").status_code == 429
+    for index in range(4):
+        assert upload(client, content=f"CV {index}".encode()).status_code == 202
+    assert upload(client, content=b"CV overflow").status_code == 429
+
+
+def test_exact_file_duplicate_is_rejected(app_client):
+    client, _, _ = app_client
+    first = upload(client, content=b"same CV")
+    second = upload(client, content=b"same CV")
+    assert first.status_code == 202
+    assert second.status_code == 409
+    assert second.json()["detail"]["document_id"] == first.json()["id"]
 
 
 def test_pipeline_failure_is_recorded(app_client, monkeypatch):
@@ -134,8 +166,9 @@ def test_pipeline_failure_is_recorded(app_client, monkeypatch):
         "extract_document",
         lambda *args, **kwargs: (_ for _ in ()).throw(ValueError("bad file")),
     )
-    monkeypatch.setattr(extraction.logging, "exception", lambda *args: None)
+    monkeypatch.setattr(extraction.logger, "exception", lambda *args: None)
     extraction.process(job["id"], data_dir / job["id"] / "original.txt")
     result = client.get(f"/api/extractions/{job['id']}").json()
     assert result["status"] == "failed"
     assert "profile" not in result
+    assert client.delete(f"/api/extractions/{job['id']}").status_code == 204

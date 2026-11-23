@@ -3,7 +3,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 
 from thesis_backend.services import object_storage
 from thesis_backend.config import settings
@@ -25,6 +25,10 @@ def list_jobs():
 
 @router.post("", status_code=202)
 async def upload(file: UploadFile):
+    return await queue_upload(file)
+
+
+async def queue_upload(file: UploadFile, candidate_id: str | None = None):
     suffix = Path(file.filename or '').suffix.lower()
     if suffix not in {'.pdf', '.txt', '.md'}:
         await file.close()
@@ -54,10 +58,31 @@ async def upload(file: UploadFile):
             except UnicodeError:
                 raise HTTPException(400, 'Text files must use UTF-8 encoding.')
 
+        content_type = (
+            "application/pdf"
+            if suffix == ".pdf"
+            else "text/plain"
+        )
+        sha256 = extraction_service.source_hash(source)
+        duplicate = extraction_service.find_duplicate_document(sha256)
+        if duplicate is not None:
+            raise HTTPException(
+                409,
+                detail={
+                    "message": "This exact CV file has already been uploaded.",
+                    "document_id": duplicate["document_id"],
+                    "candidate_id": duplicate["candidate_id"],
+                },
+            )
+
         job = extraction_service.create_job(
             ident=ident,
             filename=Path(file.filename).name,
             object_key=object_key,
+            content_type=content_type,
+            file_size=size,
+            sha256=sha256,
+            candidate_id=candidate_id,
         )
 
         if job is None:
@@ -65,11 +90,6 @@ async def upload(file: UploadFile):
                 429,
                 "The extraction queue is full. Please try again shortly.",
             )
-        content_type = (
-            "application/pdf"
-            if suffix == ".pdf"
-            else "text/plain"
-        )
 
         object_storage.upload_file(
             source=source,
@@ -82,7 +102,7 @@ async def upload(file: UploadFile):
     except Exception:
         shutil.rmtree(folder, ignore_errors=True)
         object_storage.remove_file(object_key)
-        extraction_service.remove_job(ident)
+        extraction_service.remove_job(ident, delete_document=True)
         raise
     finally:
         await file.close()
@@ -114,11 +134,38 @@ def update_profile(ident: str, profile: CvProfile):
     if job["status"] != "complete":
         raise HTTPException(409, "Only completed extractions can be edited.")
 
-    extraction_service.update_job(
-        ident,
-        profile=profile.model_dump(mode="json"),
-    )
-    return extraction_service.get_job(ident)
+    try:
+        return extraction_service.update_candidate_profile(
+            ident,
+            profile.model_dump(mode="json"),
+        )
+    except ValueError as error:
+        raise HTTPException(409, str(error))
+
+
+@router.delete("/{ident}", status_code=204)
+def delete_job(ident: str):
+    try:
+        UUID(ident)
+    except ValueError:
+        raise HTTPException(404, "Extraction not found.")
+
+    job = extraction_service.get_job(ident)
+    if job is None:
+        raise HTTPException(404, "Extraction not found.")
+    if job["status"] in extraction_service.ACTIVE_STATUSES:
+        raise HTTPException(409, "Wait for extraction to finish before deleting it.")
+    if job.get("candidate_id") is not None:
+        raise HTTPException(
+            409,
+            "This CV belongs to a candidate. Archive the candidate instead.",
+        )
+
+    object_key, _ = extraction_service.get_file_info(ident)
+    object_storage.remove_file(object_key)
+    extraction_service.remove_job(ident, delete_document=True)
+    shutil.rmtree(settings.data_dir / ident, ignore_errors=True)
+    return Response(status_code=204)
 
 
 @router.get("/{ident}/original")

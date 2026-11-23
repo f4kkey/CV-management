@@ -1,6 +1,4 @@
-import sys
-from types import SimpleNamespace
-
+import rapidocr
 from thesis_backend.services.document_reader import _load_ocr_engine
 
 
@@ -8,14 +6,10 @@ def test_ocr_engine_is_cached(monkeypatch):
     created = []
 
     class FakeRapidOCR:
-        def __init__(self):
+        def __init__(self, **kwargs):
             created.append(self)
 
-    monkeypatch.setitem(
-        sys.modules,
-        "rapidocr",
-        SimpleNamespace(RapidOCR=FakeRapidOCR),
-    )
+    monkeypatch.setattr(rapidocr, "RapidOCR", FakeRapidOCR)
     _load_ocr_engine.cache_clear()
 
     first = _load_ocr_engine()

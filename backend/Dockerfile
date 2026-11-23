@@ -39,4 +39,4 @@ COPY --from=builder /app /app
 
 EXPOSE 8000
 
-CMD ["uvicorn", "thesis_backend.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn thesis_backend.main:app --host 0.0.0.0 --port 8000"]
