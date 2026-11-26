@@ -4,11 +4,22 @@ from typing import Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
-from thesis_backend.models import Job, JobRequirement
+from thesis_backend.models import Job, JobRequirement, JobStage
 from thesis_backend.schemas.domain import (
     JobCreate,
     JobRequirementCreate,
+    JobStageCreate,
+    JobStageUpdate,
     JobUpdate,
+)
+
+
+DEFAULT_STAGES = (
+    ("Application Review", "active", True),
+    ("Screening", "active", False),
+    ("Shortlisted", "active", False),
+    ("Interview", "active", False),
+    ("Offer", "offer", False),
 )
 
 
@@ -24,11 +35,23 @@ class DuplicateRequirementError(RuntimeError):
     pass
 
 
+class DuplicateStageError(RuntimeError):
+    pass
+
+
+class StageConflictError(RuntimeError):
+    pass
+
+
 def get_job(db: Session, job_id: str) -> Job | None:
     return db.scalar(
         select(Job)
         .where(Job.id == job_id)
-        .options(selectinload(Job.requirements), selectinload(Job.applications))
+        .options(
+            selectinload(Job.requirements),
+            selectinload(Job.applications),
+            selectinload(Job.stages),
+        )
     )
 
 
@@ -47,6 +70,19 @@ def ensure_editable(job: Job) -> None:
 def create_job(db: Session, payload: JobCreate) -> Job:
     job = Job(**payload.model_dump(), status="draft")
     db.add(job)
+    db.flush()
+    for position, (name, kind, is_initial) in enumerate(DEFAULT_STAGES):
+        db.add(
+            JobStage(
+                job=job,
+                name=name,
+                normalized_name=normalize_stage_name(name),
+                kind=kind,
+                position=position,
+                is_initial=is_initial,
+                active=True,
+            )
+        )
     db.flush()
     return job
 
@@ -168,6 +204,127 @@ def job_payload(job: Job, *, detail: bool = False) -> dict[str, Any]:
     return result
 
 
+def normalize_stage_name(value: str) -> str:
+    return " ".join(value.split()).casefold()
+
+
+def active_stages(job: Job) -> list[JobStage]:
+    return sorted(
+        (stage for stage in job.stages if stage.active),
+        key=lambda stage: (stage.position, stage.id),
+    )
+
+
+def stage_payload(job: Job, stage: JobStage) -> dict[str, Any]:
+    return {
+        "id": stage.id,
+        "job_id": stage.job_id,
+        "name": stage.name,
+        "kind": stage.kind,
+        "position": stage.position,
+        "is_initial": stage.is_initial,
+        "active": stage.active,
+        "application_count": sum(
+            item.current_stage_id == stage.id and item.status == "active"
+            for item in job.applications
+        ),
+        "created_at": stage.created_at,
+        "updated_at": stage.updated_at,
+    }
+
+
+def require_stage(job: Job, stage_id: str) -> JobStage:
+    stage = next((item for item in job.stages if item.id == stage_id), None)
+    if stage is None:
+        raise LookupError("Stage not found.")
+    return stage
+
+
+def ensure_pipeline_editable(job: Job) -> None:
+    if job.status not in {"draft", "open", "paused"}:
+        raise JobStateError("Stages can only be edited for draft, open or paused jobs.")
+
+
+def ensure_valid_pipeline(job: Job) -> None:
+    stages = active_stages(job)
+    if sum(stage.is_initial for stage in stages) != 1:
+        raise JobStateError("The job needs exactly one active initial stage.")
+    if sum(stage.kind == "offer" for stage in stages) != 1:
+        raise JobStateError("The job needs exactly one active offer stage.")
+
+
+def create_stage(db: Session, job: Job, payload: JobStageCreate) -> JobStage:
+    ensure_pipeline_editable(job)
+    normalized = normalize_stage_name(payload.name)
+    if any(item.normalized_name == normalized for item in job.stages):
+        raise DuplicateStageError(payload.name)
+    if payload.kind == "offer" and any(
+        item.active and item.kind == "offer" for item in job.stages
+    ):
+        raise StageConflictError("This job already has an offer stage.")
+    stages = active_stages(job)
+    stage = JobStage(
+        job=job,
+        name=" ".join(payload.name.split()),
+        normalized_name=normalized,
+        kind=payload.kind,
+        position=len(stages),
+        is_initial=False,
+        active=True,
+    )
+    db.add(stage)
+    db.flush()
+    return stage
+
+
+def update_stage(
+    db: Session,
+    job: Job,
+    stage: JobStage,
+    payload: JobStageUpdate,
+) -> JobStage:
+    ensure_pipeline_editable(job)
+    if payload.name is not None:
+        normalized = normalize_stage_name(payload.name)
+        if any(
+            item.id != stage.id and item.normalized_name == normalized
+            for item in job.stages
+        ):
+            raise DuplicateStageError(payload.name)
+        stage.name = " ".join(payload.name.split())
+        stage.normalized_name = normalized
+    db.flush()
+    return stage
+
+
+def reorder_stages(job: Job, stage_ids: list[str]) -> None:
+    ensure_pipeline_editable(job)
+    stages = active_stages(job)
+    if len(stage_ids) != len(set(stage_ids)) or set(stage_ids) != {
+        stage.id for stage in stages
+    }:
+        raise ValueError("Order must contain every active stage exactly once.")
+    by_id = {stage.id: stage for stage in stages}
+    for position, stage_id in enumerate(stage_ids):
+        by_id[stage_id].position = position
+
+
+def deactivate_stage(db: Session, job: Job, stage: JobStage) -> None:
+    ensure_pipeline_editable(job)
+    if stage.is_initial or stage.kind == "offer":
+        raise StageConflictError("The initial and offer stages cannot be deactivated.")
+    if any(
+        item.current_stage_id == stage.id and item.status == "active"
+        for item in job.applications
+    ):
+        raise StageConflictError("Move active applications before deactivating this stage.")
+    stage.active = False
+    remaining = [item for item in active_stages(job) if item.id != stage.id]
+    for position, item in enumerate(remaining):
+        item.position = position
+    db.flush()
+
+
 def requirement_value(payload: JobRequirementCreate) -> dict[str, Any]:
     return {
         "label": payload.label,
@@ -258,6 +415,8 @@ def reorder_requirements(job: Job, requirement_ids: list[str]) -> None:
 def change_status(job: Job, status: str) -> None:
     if status == "open" and not job.requirements:
         raise JobStateError("Add at least one requirement before opening the job.")
+    if status == "open":
+        ensure_valid_pipeline(job)
     if job.status == "archived" and status != "draft":
         raise JobStateError("Restore the job before changing its status.")
     job.status = status

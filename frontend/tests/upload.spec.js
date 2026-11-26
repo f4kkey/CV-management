@@ -7,6 +7,7 @@ test('upload preview, progress and structured fields on desktop and mobile', asy
   const job = { id: 'test-job', status: 'queued', filename: 'sample.txt' };
   const completed = {
     ...job, status: 'complete', seconds: 2, source_url: '/api/extractions/test-job/original',
+    candidate_match_status: 'needs_review', candidate_match_ids: ['candidate-1'], candidate_id: null,
     profile: {
       personal_information: { full_name: 'JESSICA CLAIRE', emails: ['jessica@example.test'] },
       skills: [{ raw_name: 'Python' }],
@@ -37,9 +38,14 @@ test('upload preview, progress and structured fields on desktop and mobile', asy
     return route.fulfill({ json: saved });
   });
   await page.route('**/api/extractions/test-job/original', route => route.fulfill({ body: 'JESSICA CLAIRE\nPython developer' }));
+  await page.route('**/api/candidates/candidate-1', route => route.fulfill({ json: {
+    id: 'candidate-1', full_name: 'Jessica Claire', primary_email: 'jessica@example.test', primary_phone: null,
+  } }));
   await page.goto('/extract');
   await expect(page.getByRole('heading', { name: 'New extraction' })).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Jobs' })).toHaveAttribute('href', '/jobs');
+  await expect(page.getByRole('link', { name: 'Extraction' })).toHaveClass(/active/);
   await page.locator('input[type=file]').setInputFiles({ name: 'sample.txt', mimeType: 'text/plain', buffer: Buffer.from('JESSICA CLAIRE\nPython developer') });
   await expect(page.locator('pre')).toContainText('Python developer');
   await page.getByRole('button', { name: 'Extract information' }).click();
@@ -54,6 +60,8 @@ test('upload preview, progress and structured fields on desktop and mobile', asy
   await expect(page.locator('.results')).toContainText('2020-01-01');
   await expect(page.locator('.results')).toContainText('2022-06-01');
   await expect(page.locator('.results')).toContainText('Extraction time 2 s');
+  await expect(page.locator('.identity-review')).toContainText('Jessica Claire');
+  await expect(page.locator('.identity-review')).toContainText('Matching email');
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   await page.getByLabel('Full name').fill('Jessica Claire');
   await page.getByRole('button', { name: 'Save changes' }).click();
@@ -62,14 +70,17 @@ test('upload preview, progress and structured fields on desktop and mobile', asy
   await expect(page.getByText('CV Management', { exact: true })).toBeVisible();
   await expect(page.getByText('Source-check warnings', { exact: false })).toHaveCount(0);
   await expect(page.locator('.progress')).toHaveCount(0);
-  await page.getByRole('button', { name: /Files/ }).click();
-  await expect(page.getByRole('heading', { name: 'Candidate documents' })).toBeVisible();
+  await page.getByRole('tab', { name: /Identity review/ }).click();
+  await expect(page.getByRole('heading', { name: 'CV library' })).toBeVisible();
+  await expect(page.locator('.file-row')).toContainText('Identity review required');
   await page.getByPlaceholder('Search by file name or status').fill('missing');
-  await expect(page.getByRole('heading', { name: 'No matching CVs' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'No identity reviews' })).toBeVisible();
   await page.getByPlaceholder('Search by file name or status').fill('sample');
   await expect(page.locator('.file-row')).toContainText('sample.txt');
   await expect(page.locator('.file-name i')).toHaveCount(0);
   await page.locator('.file-row').getByRole('button', { name: 'Open' }).click();
+  await expect(page.getByRole('tab', { name: /CV library/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('heading', { name: 'sample.txt' })).toBeVisible();
   await expect(page.locator('.results')).toContainText('JESSICA CLAIRE');
   await page.locator('.results').evaluate(element => element.scrollTop = 0);
   await page.screenshot({ path: 'test-results/desktop.png', fullPage: true });
@@ -77,7 +88,7 @@ test('upload preview, progress and structured fields on desktop and mobile', asy
   await expect(page.getByRole('heading', { name: 'Extracted information' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: 'test-results/mobile.png', fullPage: true });
-  await page.getByRole('button', { name: /Files/ }).click();
+  await page.getByRole('tab', { name: /CV library/ }).click();
   page.once('dialog', dialog => dialog.accept());
   await page.locator('.file-row').getByRole('button', { name: 'Delete' }).click();
   await expect(page.locator('.file-row')).toHaveCount(0);

@@ -7,6 +7,7 @@ from thesis_backend.database.session import Base
 from thesis_backend.models.common import TimestampMixin, new_id
 
 if TYPE_CHECKING:
+    from thesis_backend.models.application import Application
     from thesis_backend.models.candidate import Candidate
     from thesis_backend.models.extraction_job import ExtractionJob
 
@@ -36,6 +37,7 @@ class CVDocument(TimestampMixin, Base):
     candidate_match_ids: Mapped[list[str]] = mapped_column(JSON, default=list)
 
     candidate: Mapped["Candidate | None"] = relationship(back_populates="documents")
+    applications: Mapped[list["Application"]] = relationship(back_populates="cv_document")
     extraction_jobs: Mapped[list["ExtractionJob"]] = relationship(
         back_populates="document",
         cascade="all, delete-orphan",

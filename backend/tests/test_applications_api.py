@@ -1,0 +1,171 @@
+def profile(name, email):
+    return {
+        "personal_information": {
+            "full_name": name,
+            "emails": [email],
+            "phones": [],
+        }
+    }
+
+
+def candidate_with_cv(client, name="Ada Lovelace", email="ada@example.test"):
+    candidate = client.post(
+        "/api/candidates", json={"profile": profile(name, email)}
+    ).json()
+    document = client.post(
+        f"/api/candidates/{candidate['id']}/documents",
+        files={"file": (f"{name}.txt", f"candidate cv {name}".encode(), "text/plain")},
+    ).json()
+    return candidate, document
+
+
+def open_job(client, title="Backend Engineer"):
+    job = client.post("/api/jobs", json={"title": title}).json()
+    client.post(
+        f"/api/jobs/{job['id']}/requirements",
+        json={"category": "skill", "label": "Python"},
+    )
+    return client.post(f"/api/jobs/{job['id']}/open").json()
+
+
+def create_application(client, job, candidate, document):
+    return client.post(
+        f"/api/jobs/{job['id']}/applications",
+        json={
+            "candidate_id": candidate["id"],
+            "cv_document_id": document["id"],
+            "source": "Referral",
+            "manual_priority": 4,
+        },
+    )
+
+
+def stage(client, job, name):
+    return next(
+        item
+        for item in client.get(f"/api/jobs/{job['id']}/stages").json()
+        if item["name"] == name
+    )
+
+
+def reason(client, outcome):
+    return client.get(
+        "/api/disposition-reasons", params={"outcome": outcome}
+    ).json()[0]
+
+
+def test_application_creation_listing_and_independent_job_stages(app_client):
+    client, _, _ = app_client
+    candidate, document = candidate_with_cv(client)
+    first_job = open_job(client)
+    second_job = open_job(client, "Data Engineer")
+
+    first = create_application(client, first_job, candidate, document)
+    second = create_application(client, second_job, candidate, document)
+    assert first.status_code == second.status_code == 201
+    assert first.json()["status"] == "active"
+    assert first.json()["current_stage"]["name"] == "Application Review"
+    assert first.json()["cv_document"]["filename"] == "Ada Lovelace.txt"
+
+    interview = stage(client, first_job, "Interview")
+    changed = client.post(
+        f"/api/applications/{first.json()['id']}/stage",
+        json={"stage_id": interview["id"], "note": "Passed screening"},
+    )
+    assert changed.status_code == 200
+    assert changed.json()["current_stage"]["name"] == "Interview"
+    other = client.get(f"/api/applications/{second.json()['id']}").json()
+    assert other["current_stage"]["name"] == "Application Review"
+
+    job_page = client.get(
+        f"/api/jobs/{first_job['id']}/applications",
+        params={"stage_id": interview["id"], "q": "Ada"},
+    ).json()
+    assert job_page["total"] == 1
+    assert client.get(
+        f"/api/jobs/{first_job['id']}/applications",
+        params={"source": "ferr"},
+    ).json()["total"] == 1
+    assert client.get(
+        f"/api/jobs/{first_job['id']}/applications",
+        params={"source": "careers page"},
+    ).json()["total"] == 0
+    candidate_page = client.get(
+        f"/api/candidates/{candidate['id']}/applications"
+    ).json()
+    assert candidate_page["total"] == 2
+
+
+def test_duplicate_wrong_cv_and_closed_job_are_rejected(app_client):
+    client, _, _ = app_client
+    candidate, document = candidate_with_cv(client)
+    other, other_document = candidate_with_cv(
+        client, "Grace Hopper", "grace@example.test"
+    )
+    job = open_job(client)
+
+    assert create_application(client, job, candidate, document).status_code == 201
+    assert create_application(client, job, candidate, document).status_code == 409
+    wrong_cv = client.post(
+        "/api/applications",
+        json={
+            "candidate_id": other["id"],
+            "job_id": job["id"],
+            "cv_document_id": document["id"],
+        },
+    )
+    assert wrong_cv.status_code == 409
+
+    client.post(f"/api/jobs/{job['id']}/close")
+    assert create_application(client, job, other, other_document).status_code == 409
+    draft = client.post("/api/jobs", json={"title": "Draft"}).json()
+    assert create_application(client, draft, other, other_document).status_code == 409
+    client.post(f"/api/candidates/{other['id']}/archive")
+    client.post(f"/api/jobs/{job['id']}/open")
+    assert create_application(client, job, other, other_document).status_code == 409
+
+
+def test_terminal_status_requires_reopen_and_history_is_audited(app_client):
+    client, _, _ = app_client
+    candidate, document = candidate_with_cv(client)
+    job = open_job(client)
+    application = create_application(client, job, candidate, document).json()
+    ident = application["id"]
+    screening = stage(client, job, "Screening")
+
+    assert client.post(
+        f"/api/applications/{ident}/stage",
+        json={"stage_id": screening["id"]},
+    ).status_code == 200
+    rejected = client.post(
+        f"/api/applications/{ident}/reject",
+        json={"reason_id": reason(client, "rejected")["id"]},
+    )
+    assert rejected.status_code == 200
+    assert rejected.json()["status"] == "rejected"
+    assert rejected.json()["current_stage"]["name"] == "Screening"
+
+    blocked = client.post(
+        f"/api/applications/{ident}/stage",
+        json={"stage_id": stage(client, job, "Interview")["id"]},
+    )
+    assert blocked.status_code == 409
+    reopened = client.post(
+        f"/api/applications/{ident}/reopen",
+        json={"stage_id": screening["id"], "note": "Candidate reconsidered"},
+    )
+    assert reopened.status_code == 200
+    assert reopened.json()["status"] == "active"
+    assert reopened.json()["disposition_reason"] is None
+
+    history = client.get(f"/api/applications/{ident}/history").json()
+    assert [item["event_type"] for item in history] == [
+        "reopened", "rejected", "moved", "created"
+    ]
+    assert history[1]["disposition_reason_name"]
+    before = len(history)
+    client.post(
+        f"/api/applications/{ident}/stage",
+        json={"stage_id": screening["id"]},
+    )
+    assert len(client.get(f"/api/applications/{ident}/history").json()) == before

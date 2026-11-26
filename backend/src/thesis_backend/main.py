@@ -6,6 +6,12 @@ from contextlib import asynccontextmanager
 from thesis_backend.services.extraction import shutdown
 from thesis_backend.api.health import router as health_router
 from thesis_backend.config import settings
+from thesis_backend.api.applications import (
+    candidate_router as candidate_applications_router,
+    job_router as job_applications_router,
+    reason_router as disposition_reasons_router,
+    router as applications_router,
+)
 from thesis_backend.api.extractions import router as extractions_router
 from thesis_backend.api.candidates import (
     document_router,
@@ -46,3 +52,7 @@ app.include_router(extractions_router, prefix="/api")
 app.include_router(candidates_router, prefix="/api")
 app.include_router(document_router, prefix="/api")
 app.include_router(jobs_router, prefix="/api")
+app.include_router(applications_router, prefix="/api")
+app.include_router(job_applications_router, prefix="/api")
+app.include_router(candidate_applications_router, prefix="/api")
+app.include_router(disposition_reasons_router, prefix="/api")

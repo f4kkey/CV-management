@@ -12,6 +12,7 @@ from sqlalchemy.pool import StaticPool
 from thesis_backend import main
 from thesis_backend.config import settings
 from thesis_backend.database.session import Base, get_db
+from thesis_backend.models import DispositionReason
 from thesis_backend.services import extraction, object_storage
 
 
@@ -31,6 +32,21 @@ def app_client(monkeypatch):
     )
     session = sessionmaker(bind=engine, expire_on_commit=False)
     Base.metadata.create_all(engine)
+    with session() as db:
+        for ident, name, outcome in (
+            ("rej-qualifications", "Required qualifications not met", "rejected"),
+            ("withdrew-personal", "Candidate withdrew", "withdrawn"),
+        ):
+            db.add(
+                DispositionReason(
+                    id=ident,
+                    name=name,
+                    normalized_name=name.casefold(),
+                    outcome=outcome,
+                    active=True,
+                )
+            )
+        db.commit()
     files = {}
 
     monkeypatch.setattr(settings, "data_dir", data_dir)

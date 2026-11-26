@@ -49,7 +49,7 @@ export default function JobListPage() {
   }
 
   return <CandidateShell>
-    <div className="page-heading"><div><span className="eyebrow">JOB MANAGEMENT</span><h1>Jobs</h1><p>Create vacancies and define the evidence required from candidates.</p></div></div>
+    <div className="page-heading"><h1>Jobs</h1></div>
     <form className="job-create" onSubmit={createJob}>
       <input aria-label="New job title" value={title} onChange={event => setTitle(event.target.value)} placeholder="New job title" />
       <button disabled={!title.trim()}>Create draft job</button>

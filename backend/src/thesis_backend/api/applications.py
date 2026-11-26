@@ -1,0 +1,289 @@
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from thesis_backend.database.session import get_db
+from thesis_backend.models import Candidate, Job
+from thesis_backend.schemas.domain import (
+    ApplicationCreate,
+    ApplicationHire,
+    ApplicationOutcome,
+    ApplicationPage,
+    ApplicationRead,
+    ApplicationReopen,
+    ApplicationStageChange,
+    ApplicationStageHistoryRead,
+    ApplicationUpdate,
+    DispositionReasonRead,
+    JobApplicationCreate,
+)
+from thesis_backend.services import applications as application_service
+
+
+router = APIRouter(prefix="/applications", tags=["applications"])
+job_router = APIRouter(prefix="/jobs", tags=["applications"])
+candidate_router = APIRouter(prefix="/candidates", tags=["applications"])
+reason_router = APIRouter(prefix="/disposition-reasons", tags=["applications"])
+
+
+def require_application(db: Session, application_id: str):
+    try:
+        return application_service.require_application(db, application_id)
+    except application_service.ApplicationNotFoundError:
+        raise HTTPException(404, "Application not found.")
+
+
+def commit_or_error(db: Session, action):
+    try:
+        result = action()
+        db.commit()
+        return result
+    except application_service.ApplicationConflictError as error:
+        db.rollback()
+        raise HTTPException(409, str(error))
+    except ValueError as error:
+        db.rollback()
+        raise HTTPException(404, str(error))
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "This candidate already has an application for this job.")
+
+
+def page_payload(items, total: int, page: int, page_size: int):
+    return {
+        "items": [application_service.application_payload(item) for item in items],
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+    }
+
+
+def list_for(
+    db: Session,
+    *,
+    job_id: str | None = None,
+    candidate_id: str | None = None,
+    stage_id: str | None,
+    status: str | None,
+    q: str | None,
+    priority: int | None,
+    source: str | None,
+    sort: str,
+    direction: str,
+    page: int,
+    page_size: int,
+):
+    items, total = application_service.list_applications(
+        db,
+        job_id=job_id,
+        candidate_id=candidate_id,
+        stage_id=stage_id,
+        status=status,
+        q=q,
+        priority=priority,
+        source=source,
+        sort=sort,
+        direction=direction,
+        page=page,
+        page_size=page_size,
+    )
+    return page_payload(items, total, page, page_size)
+
+
+@router.post("", response_model=ApplicationRead, status_code=201)
+def create_application(payload: ApplicationCreate, db: Session = Depends(get_db)):
+    application = commit_or_error(
+        db, lambda: application_service.create_application(db, payload)
+    )
+    return application_service.application_payload(
+        require_application(db, application.id)
+    )
+
+
+@router.get("/{application_id}", response_model=ApplicationRead)
+def get_application(application_id: str, db: Session = Depends(get_db)):
+    return application_service.application_payload(require_application(db, application_id))
+
+
+@router.patch("/{application_id}", response_model=ApplicationRead)
+def update_application(
+    application_id: str,
+    payload: ApplicationUpdate,
+    db: Session = Depends(get_db),
+):
+    application = require_application(db, application_id)
+    commit_or_error(
+        db,
+        lambda: application_service.update_application(db, application, payload),
+    )
+    return application_service.application_payload(require_application(db, application_id))
+
+
+@router.post("/{application_id}/stage", response_model=ApplicationRead)
+def change_stage(
+    application_id: str,
+    payload: ApplicationStageChange,
+    db: Session = Depends(get_db),
+):
+    application = require_application(db, application_id)
+    commit_or_error(
+        db,
+        lambda: application_service.change_stage(
+            db, application, payload.stage_id, payload.note
+        ),
+    )
+    return application_service.application_payload(require_application(db, application_id))
+
+
+def complete(
+    application_id: str,
+    outcome: str,
+    reason_id: str | None,
+    note: str | None,
+    db: Session,
+):
+    application = require_application(db, application_id)
+    commit_or_error(
+        db,
+        lambda: application_service.complete_application(
+            db, application, outcome, note, reason_id
+        ),
+    )
+    return application_service.application_payload(require_application(db, application_id))
+
+
+@router.post("/{application_id}/reject", response_model=ApplicationRead)
+def reject_application(
+    application_id: str,
+    payload: ApplicationOutcome,
+    db: Session = Depends(get_db),
+):
+    return complete(application_id, "rejected", payload.reason_id, payload.note, db)
+
+
+@router.post("/{application_id}/withdraw", response_model=ApplicationRead)
+def withdraw_application(
+    application_id: str,
+    payload: ApplicationOutcome,
+    db: Session = Depends(get_db),
+):
+    return complete(application_id, "withdrawn", payload.reason_id, payload.note, db)
+
+
+@router.post("/{application_id}/hire", response_model=ApplicationRead)
+def hire_application(
+    application_id: str,
+    payload: ApplicationHire,
+    db: Session = Depends(get_db),
+):
+    return complete(application_id, "hired", None, payload.note, db)
+
+
+@router.post("/{application_id}/reopen", response_model=ApplicationRead)
+def reopen_application(
+    application_id: str,
+    payload: ApplicationReopen,
+    db: Session = Depends(get_db),
+):
+    application = require_application(db, application_id)
+    commit_or_error(
+        db,
+        lambda: application_service.reopen_application(
+            db, application, payload.stage_id, payload.note
+        ),
+    )
+    return application_service.application_payload(require_application(db, application_id))
+
+
+@router.get(
+    "/{application_id}/history", response_model=list[ApplicationStageHistoryRead]
+)
+def application_history(application_id: str, db: Session = Depends(get_db)):
+    application = require_application(db, application_id)
+    return [
+        application_service.history_payload(item)
+        for item in sorted(
+            application.stage_history,
+            key=lambda item: item.changed_at,
+            reverse=True,
+        )
+    ]
+
+
+@reason_router.get("", response_model=list[DispositionReasonRead])
+def list_disposition_reasons(
+    outcome: Literal["rejected", "withdrawn"] | None = None,
+    db: Session = Depends(get_db),
+):
+    return [
+        application_service.reason_payload(item)
+        for item in application_service.list_reasons(db, outcome)
+    ]
+
+
+@job_router.get("/{job_id}/applications", response_model=ApplicationPage)
+def list_job_applications(
+    job_id: str,
+    stage_id: str | None = None,
+    status: Literal["active", "hired", "rejected", "withdrawn"] | None = None,
+    q: str | None = None,
+    priority: int | None = Query(default=None, ge=1, le=5),
+    source: str | None = Query(default=None, max_length=100),
+    sort: Literal["stage_changed_at", "applied_at", "priority", "stage", "status"] = "stage_changed_at",
+    direction: Literal["asc", "desc"] = "desc",
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=25, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
+    if db.get(Job, job_id) is None:
+        raise HTTPException(404, "Job not found.")
+    return list_for(
+        db,
+        job_id=job_id,
+        stage_id=stage_id,
+        status=status,
+        q=q,
+        priority=priority,
+        source=source,
+        sort=sort,
+        direction=direction,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@job_router.post("/{job_id}/applications", response_model=ApplicationRead, status_code=201)
+def create_job_application(
+    job_id: str,
+    payload: JobApplicationCreate,
+    db: Session = Depends(get_db),
+):
+    return create_application(
+        ApplicationCreate(job_id=job_id, **payload.model_dump()), db
+    )
+
+
+@candidate_router.get("/{candidate_id}/applications", response_model=ApplicationPage)
+def list_candidate_applications(
+    candidate_id: str,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=25, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
+    if db.get(Candidate, candidate_id) is None:
+        raise HTTPException(404, "Candidate not found.")
+    return list_for(
+        db,
+        candidate_id=candidate_id,
+        stage_id=None,
+        status=None,
+        q=None,
+        priority=None,
+        source=None,
+        sort="stage_changed_at",
+        direction="desc",
+        page=page,
+        page_size=page_size,
+    )

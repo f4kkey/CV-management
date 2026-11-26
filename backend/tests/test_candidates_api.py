@@ -106,3 +106,48 @@ def test_contact_match_waits_for_recruiter_assignment(app_client):
     )
     assert assigned.status_code == 200
     assert assigned.json()["documents"][0]["candidate_match_status"] == "assigned"
+
+
+def test_delete_candidate_preserves_cv_document(app_client):
+    client, _, _ = app_client
+    candidate = client.post("/api/candidates", json={"profile": profile()}).json()
+    upload = client.post(
+        f"/api/candidates/{candidate['id']}/documents",
+        files={"file": ("saved.txt", b"saved CV", "text/plain")},
+    )
+    assert upload.status_code == 202
+
+    deleted = client.delete(f"/api/candidates/{candidate['id']}")
+    assert deleted.status_code == 204
+    assert client.get(f"/api/candidates/{candidate['id']}").status_code == 404
+
+    with extraction.SessionLocal() as db:
+        document = db.get(CVDocument, upload.json()["id"])
+        assert document is not None
+        assert document.candidate_id is None
+        assert document.candidate_match_status == "unassigned"
+
+
+def test_delete_candidate_with_application_is_rejected(app_client):
+    client, _, _ = app_client
+    candidate = client.post("/api/candidates", json={"profile": profile()}).json()
+    document = client.post(
+        f"/api/candidates/{candidate['id']}/documents",
+        files={"file": ("application.txt", b"candidate CV", "text/plain")},
+    ).json()
+    job = client.post("/api/jobs", json={"title": "Backend Engineer"}).json()
+    client.post(
+        f"/api/jobs/{job['id']}/requirements",
+        json={"category": "skill", "label": "Python"},
+    )
+    client.post(f"/api/jobs/{job['id']}/open")
+    application = client.post(
+        f"/api/jobs/{job['id']}/applications",
+        json={"candidate_id": candidate["id"], "cv_document_id": document["id"]},
+    )
+    assert application.status_code == 201
+
+    deleted = client.delete(f"/api/candidates/{candidate['id']}")
+    assert deleted.status_code == 409
+    assert "job applications" in deleted.json()["detail"]
+    assert client.get(f"/api/candidates/{candidate['id']}").status_code == 200

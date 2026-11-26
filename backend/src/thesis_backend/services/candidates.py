@@ -7,6 +7,7 @@ from sqlalchemy import Text, cast, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from thesis_backend.models import (
+    Application,
     Candidate,
     CandidateNote,
     CandidateProfileRevision,
@@ -21,6 +22,10 @@ class CandidateNotFoundError(LookupError):
 
 
 class ProfileVersionConflictError(RuntimeError):
+    pass
+
+
+class CandidateHasApplicationsError(RuntimeError):
     pass
 
 
@@ -142,6 +147,30 @@ def get_candidate(db: Session, candidate_id: str) -> Candidate | None:
             selectinload(Candidate.profile_revisions),
         )
     )
+
+
+def delete_candidate(db: Session, candidate: Candidate) -> None:
+    if db.scalar(select(Application.id).where(Application.candidate_id == candidate.id).limit(1)):
+        raise CandidateHasApplicationsError(candidate.id)
+
+    for document in candidate.documents:
+        document.candidate = None
+        document.candidate_match_status = "unassigned"
+        document.candidate_match_ids = []
+
+    possible_matches = db.scalars(
+        select(CVDocument).where(CVDocument.candidate_match_status == "needs_review")
+    ).all()
+    for document in possible_matches:
+        match_ids = document.candidate_match_ids or []
+        if candidate.id not in match_ids:
+            continue
+        document.candidate_match_ids = [item for item in match_ids if item != candidate.id]
+        if not document.candidate_match_ids:
+            document.candidate_match_status = "unassigned"
+
+    db.delete(candidate)
+    db.flush()
 
 
 def list_candidates(

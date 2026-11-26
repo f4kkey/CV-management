@@ -41,13 +41,146 @@ def test_fresh_migration_creates_domain_schema(database_path):
         "candidate_profile_revisions",
         "candidate_notes",
         "candidate_tags",
+        "application_stage_history",
+        "job_stages",
+        "disposition_reasons",
     }
+    application_columns = {item["name"] for item in inspect(engine).get_columns("applications")}
+    assert {
+        "cv_document_id",
+        "applied_at",
+        "stage_changed_at",
+        "status_changed_at",
+        "current_stage_id",
+        "status",
+        "disposition_reason_id",
+    } <= application_columns
+    assert "stage" not in application_columns
     job_indexes = {item["name"] for item in inspect(engine).get_indexes("jobs")}
     assert {"ix_jobs_title", "ix_jobs_department", "ix_jobs_location"} <= job_indexes
     requirement_checks = {
         item["name"] for item in inspect(engine).get_check_constraints("job_requirements")
     }
     assert "ck_requirements_type" in requirement_checks
+    engine.dispose()
+
+
+def test_pipeline_migrations_round_trip(database_path):
+    config = alembic_config(database_path)
+    command.upgrade(config, "head")
+    command.downgrade(config, "0004_application_management")
+    engine = create_engine(f"sqlite:///{database_path.as_posix()}")
+    assert "stage" in {
+        item["name"] for item in inspect(engine).get_columns("applications")
+    }
+    assert "job_stages" not in inspect(engine).get_table_names()
+    engine.dispose()
+
+    command.upgrade(config, "head")
+    engine = create_engine(f"sqlite:///{database_path.as_posix()}")
+    assert "job_stages" in inspect(engine).get_table_names()
+    assert "stage" not in {
+        item["name"] for item in inspect(engine).get_columns("applications")
+    }
+    engine.dispose()
+
+
+def test_pipeline_migration_preserves_applications_and_history(database_path):
+    config = alembic_config(database_path)
+    command.upgrade(config, "0004_application_management")
+    engine = create_engine(f"sqlite:///{database_path.as_posix()}")
+    now = "2026-11-25 00:00:00"
+    with engine.begin() as connection:
+        for candidate_id, name in (("c" * 32, "Active"), ("d" * 32, "Rejected")):
+            connection.execute(text("""
+                INSERT INTO candidates
+                    (id, full_name, profile_version, created_at, updated_at)
+                VALUES (:id, :name, 1, :now, :now)
+            """), {"id": candidate_id, "name": name, "now": now})
+        connection.execute(text("""
+            INSERT INTO jobs
+                (id, title, description, status, created_at, updated_at)
+            VALUES (:id, 'Backend Engineer', '', 'open', :now, :now)
+        """), {"id": "j" * 32, "now": now})
+        applications = (
+            ("a" * 32, "c" * 32, "interview"),
+            ("b" * 32, "d" * 32, "rejected"),
+        )
+        for application_id, candidate_id, stage_name in applications:
+            connection.execute(text("""
+                INSERT INTO applications
+                    (id, candidate_id, job_id, stage, applied_at, stage_changed_at,
+                     created_at, updated_at)
+                VALUES (:id, :candidate, :job, :stage, :now, :now, :now, :now)
+            """), {
+                "id": application_id,
+                "candidate": candidate_id,
+                "job": "j" * 32,
+                "stage": stage_name,
+                "now": now,
+            })
+        for history_id, application_id, previous, current in (
+            ("h" * 32, "a" * 32, None, "interview"),
+            ("i" * 32, "b" * 32, None, "new"),
+            ("k" * 32, "b" * 32, "new", "interview"),
+            ("l" * 32, "b" * 32, "interview", "rejected"),
+        ):
+            connection.execute(text("""
+                INSERT INTO application_stage_history
+                    (id, application_id, from_stage, to_stage, changed_at)
+                VALUES (:id, :application, :previous, :current, :now)
+            """), {
+                "id": history_id,
+                "application": application_id,
+                "previous": previous,
+                "current": current,
+                "now": now,
+            })
+    engine.dispose()
+
+    command.upgrade(config, "head")
+    engine = create_engine(f"sqlite:///{database_path.as_posix()}")
+    with engine.connect() as connection:
+        rows = connection.execute(text("""
+            SELECT applications.id, applications.status, job_stages.name AS stage_name
+            FROM applications
+            JOIN job_stages ON job_stages.id = applications.current_stage_id
+            ORDER BY applications.id
+        """)).mappings().all()
+        history_count = connection.scalar(
+            text("SELECT COUNT(*) FROM application_stage_history")
+        )
+        stage_count = connection.scalar(text("SELECT COUNT(*) FROM job_stages"))
+    assert rows == [
+        {"id": "a" * 32, "status": "active", "stage_name": "Interview"},
+        {"id": "b" * 32, "status": "rejected", "stage_name": "Interview"},
+    ]
+    assert history_count == 4
+    assert stage_count == 5
+    engine.dispose()
+
+    command.downgrade(config, "0004_application_management")
+    engine = create_engine(f"sqlite:///{database_path.as_posix()}")
+    with engine.connect() as connection:
+        legacy = connection.execute(
+            text("SELECT id, stage FROM applications ORDER BY id")
+        ).mappings().all()
+        history_count = connection.scalar(
+            text("SELECT COUNT(*) FROM application_stage_history")
+        )
+    assert legacy == [
+        {"id": "a" * 32, "stage": "interview"},
+        {"id": "b" * 32, "stage": "rejected"},
+    ]
+    assert history_count == 4
+    engine.dispose()
+
+    command.upgrade(config, "head")
+    engine = create_engine(f"sqlite:///{database_path.as_posix()}")
+    assert "job_stages" in inspect(engine).get_table_names()
+    assert "stage" not in {
+        item["name"] for item in inspect(engine).get_columns("applications")
+    }
     engine.dispose()
 
 

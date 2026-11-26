@@ -19,7 +19,6 @@ export default function CandidateListPage() {
   const [skill, setSkill] = useState('');
   const [location, setLocation] = useState('');
   const [tag, setTag] = useState('');
-  const [archived, setArchived] = useState(false);
   const [sort, setSort] = useState('updated_at');
   const [page, setPage] = useState(1);
   const [data, setData] = useState({ items: [], total: 0 });
@@ -30,7 +29,7 @@ export default function CandidateListPage() {
   useEffect(() => {
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      const params = new URLSearchParams({ archived: String(archived), page: String(page), page_size: '25', sort });
+      const params = new URLSearchParams({ archived: 'false', page: String(page), page_size: '25', sort });
       if (query.trim()) params.set('q', query.trim());
       if (skill.trim()) params.set('skill', skill.trim());
       if (location.trim()) params.set('location', location.trim());
@@ -41,7 +40,7 @@ export default function CandidateListPage() {
         .finally(() => setLoading(false));
     }, 200);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [query, skill, location, tag, archived, sort, page]);
+  }, [query, skill, location, tag, sort, page]);
 
   async function createCandidate() {
     try {
@@ -51,18 +50,17 @@ export default function CandidateListPage() {
   }
 
   function clearFilters() {
-    setQuery(''); setSkill(''); setLocation(''); setTag(''); setArchived(false); setSort('updated_at'); setPage(1);
+    setQuery(''); setSkill(''); setLocation(''); setTag(''); setSort('updated_at'); setPage(1);
   }
 
   return <CandidateShell>
-    <div className="page-heading"><div><span className="eyebrow">CANDIDATE MANAGEMENT</span><h1>Candidates</h1><p>Search, review and maintain one profile across every CV version.</p></div><div className="heading-actions"><button className="secondary" onClick={createCandidate}>Create manually</button><Link className="button-link" to="/extract">+ Upload CV</Link></div></div>
+    <div className="page-heading"><h1>Candidates</h1><div className="heading-actions"><button className="secondary" onClick={createCandidate}>Create manually</button><Link className="button-link" to="/extract">Upload CV</Link></div></div>
     <section className="candidate-toolbar">
       <input aria-label="Search candidates" placeholder="Search name, contact or position..." value={query} onChange={event => { setQuery(event.target.value); setPage(1); }} />
       <input aria-label="Filter by skill" placeholder="Skill" value={skill} onChange={event => { setSkill(event.target.value); setPage(1); }} />
       <input aria-label="Filter by location" placeholder="Location" value={location} onChange={event => { setLocation(event.target.value); setPage(1); }} />
       <input aria-label="Filter by tag" placeholder="Tag" value={tag} onChange={event => { setTag(event.target.value); setPage(1); }} />
       <select aria-label="Sort candidates" value={sort} onChange={event => setSort(event.target.value)}><option value="updated_at">Recently updated</option><option value="created_at">Recently created</option><option value="full_name">Name</option><option value="current_position">Position</option></select>
-      <label><input type="checkbox" checked={archived} onChange={event => { setArchived(event.target.checked); setPage(1); }} /> Archived</label>
       <button className="text-button" onClick={clearFilters}>Clear</button>
       <span>{data.total} candidate{data.total === 1 ? '' : 's'}</span>
     </section>

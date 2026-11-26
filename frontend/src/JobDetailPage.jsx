@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, jsonOptions } from './api';
 import CandidateShell from './CandidateShell';
+import JobApplications from './JobApplications';
 
 const blankRequirement = {
   category: 'skill', label: '', description: '', required: false, weight: 3,
@@ -72,6 +73,7 @@ export default function JobDetailPage() {
   const [addingRequirement, setAddingRequirement] = useState(false);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [tab, setTab] = useState('overview');
 
   async function load() {
     try { setJob(await api(`/jobs/${jobId}`)); setError(''); }
@@ -126,9 +128,16 @@ export default function JobDetailPage() {
     </div></div>
     {error && <div className="error" role="alert">{error}</div>}
     {archived && <div className="archive-banner">This job is archived. Restore it before editing.</div>}
-    <div className="job-layout">
+    <div className="job-tabs" role="tablist" aria-label="Job workspace">
+      <button role="tab" aria-selected={tab === 'overview'} className={tab === 'overview' ? 'active' : ''} onClick={() => setTab('overview')}>Overview</button>
+      <button role="tab" aria-selected={tab === 'requirements'} className={tab === 'requirements' ? 'active' : ''} onClick={() => setTab('requirements')}>Requirements <b>{job.requirement_count}</b></button>
+      <button role="tab" aria-selected={tab === 'pipeline'} className={tab === 'pipeline' ? 'active' : ''} onClick={() => setTab('pipeline')}>Pipeline</button>
+    </div>
+    {tab === 'overview' && <div className="job-overview">
       <JobForm job={job} disabled={saving || archived} onSave={payload => action('', jsonOptions('PATCH', payload))} />
-      <section className="detail-card requirements-card">
+      <aside className="job-overview-summary"><h2>Hiring brief</h2><dl><div><dt>Status</dt><dd>{job.status}</dd></div><div><dt>Department</dt><dd>{job.department || 'Not set'}</dd></div><div><dt>Location</dt><dd>{job.location || 'Not set'}</dd></div><div><dt>Experience</dt><dd>{job.minimum_experience ?? '-'} to {job.maximum_experience ?? '-'} years</dd></div></dl></aside>
+    </div>}
+    {tab === 'requirements' && <section className="detail-card requirements-card">
         <div className="card-heading"><h2>Requirements</h2><span>{job.requirement_count} total</span><button disabled={saving || archived} onClick={() => { setEditingRequirement(null); setAddingRequirement(true); }}>Add requirement</button></div>
         {(addingRequirement || editingRequirement) && <RequirementForm initial={editingRequirement || blankRequirement} onSave={saveRequirement} onCancel={() => { setAddingRequirement(false); setEditingRequirement(null); }} disabled={saving} />}
         <div className="requirement-list">
@@ -139,7 +148,7 @@ export default function JobDetailPage() {
           </article>)}
           {!job.requirements.length && !addingRequirement && <div className="library-empty"><h2>No requirements yet</h2><p>Add at least one before opening the job.</p></div>}
         </div>
-      </section>
-    </div>
+      </section>}
+    {tab === 'pipeline' && <JobApplications job={job} />}
   </CandidateShell>;
 }

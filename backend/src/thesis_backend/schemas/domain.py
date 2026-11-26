@@ -261,27 +261,184 @@ class RequirementOrder(DomainModel):
             raise ValueError("Requirement IDs must be unique.")
         return value
 
+
+JobStageKind = Literal["active", "offer"]
+ApplicationStatus = Literal["active", "hired", "rejected", "withdrawn"]
+
+
+class JobStageCreate(DomainModel):
+    name: str = Field(min_length=1, max_length=120)
+    kind: JobStageKind = "active"
+
+    @field_validator("name")
+    @classmethod
+    def clean_name(cls, value: str):
+        cleaned = " ".join(value.split())
+        if not cleaned:
+            raise ValueError("Stage name cannot be blank.")
+        return cleaned
+
+
+class JobStageUpdate(DomainModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+
+    @field_validator("name")
+    @classmethod
+    def clean_name(cls, value: str | None):
+        if value is None:
+            return None
+        cleaned = " ".join(value.split())
+        if not cleaned:
+            raise ValueError("Stage name cannot be blank.")
+        return cleaned
+
+
+class JobStageRead(DomainModel):
+    id: str
+    job_id: str
+    name: str
+    kind: JobStageKind
+    position: int
+    is_initial: bool
+    active: bool
+    application_count: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class JobStageOrder(DomainModel):
+    stage_ids: list[str]
+
+    @field_validator("stage_ids")
+    @classmethod
+    def unique_ids(cls, value: list[str]):
+        if len(value) != len(set(value)):
+            raise ValueError("Stage IDs must be unique.")
+        return value
+
+
+class DispositionReasonRead(DomainModel):
+    id: str
+    name: str
+    outcome: Literal["rejected", "withdrawn"]
+
+
 class ApplicationCreate(DomainModel):
     candidate_id: str
     job_id: str
-    stage: Literal[
-        "new",
-        "screening",
-        "shortlisted",
-        "interview",
-        "offered",
-        "hired",
-        "rejected",
-        "withdrawn",
-    ] = "new"
-    source: str | None = None
-    manual_priority: int | None = None
+    cv_document_id: str
+    source: str | None = Field(default=None, max_length=100)
+    manual_priority: int | None = Field(default=None, ge=1, le=5)
 
 
-class ApplicationRead(ApplicationCreate):
+class JobApplicationCreate(DomainModel):
+    candidate_id: str
+    cv_document_id: str
+    source: str | None = Field(default=None, max_length=100)
+    manual_priority: int | None = Field(default=None, ge=1, le=5)
+
+
+class ApplicationUpdate(DomainModel):
+    cv_document_id: str | None = None
+    source: str | None = Field(default=None, max_length=100)
+    manual_priority: int | None = Field(default=None, ge=1, le=5)
+
+    @model_validator(mode="after")
+    def cv_is_not_null(self):
+        if "cv_document_id" in self.model_fields_set and self.cv_document_id is None:
+            raise ValueError("CV document cannot be null.")
+        return self
+
+
+class ApplicationStageChange(DomainModel):
+    stage_id: str
+    note: str | None = Field(default=None, max_length=2000)
+
+
+class ApplicationReopen(DomainModel):
+    stage_id: str
+    note: str = Field(min_length=1, max_length=2000)
+
+
+class ApplicationOutcome(DomainModel):
+    reason_id: str
+    note: str | None = Field(default=None, max_length=2000)
+
+
+class ApplicationHire(DomainModel):
+    note: str | None = Field(default=None, max_length=2000)
+
+
+class ApplicationCandidateSummary(DomainModel):
     id: str
+    full_name: str | None
+    current_position: str | None
+    location: str | None
+
+
+class ApplicationJobSummary(DomainModel):
+    id: str
+    title: str
+    status: JobStatus
+
+
+class ApplicationDocumentSummary(DomainModel):
+    id: str
+    filename: str
+
+
+class ApplicationStageSummary(DomainModel):
+    id: str
+    name: str
+    kind: JobStageKind
+    position: int
+    is_initial: bool
+
+
+class ApplicationReasonSummary(DomainModel):
+    id: str
+    name: str
+    outcome: Literal["rejected", "withdrawn"]
+
+
+class ApplicationRead(DomainModel):
+    id: str
+    candidate: ApplicationCandidateSummary
+    job: ApplicationJobSummary
+    cv_document: ApplicationDocumentSummary | None
+    current_stage: ApplicationStageSummary
+    status: ApplicationStatus
+    disposition_reason: ApplicationReasonSummary | None
+    source: str | None
+    manual_priority: int | None
+    applied_at: datetime
+    stage_changed_at: datetime
+    status_changed_at: datetime
     created_at: datetime
     updated_at: datetime
+
+
+class ApplicationPage(DomainModel):
+    items: list[ApplicationRead]
+    page: int
+    page_size: int
+    total: int
+
+
+class ApplicationStageHistoryRead(DomainModel):
+    id: str
+    application_id: str
+    event_type: Literal["created", "moved", "rejected", "withdrawn", "hired", "reopened"]
+    from_stage_id: str | None
+    from_stage_name: str | None
+    to_stage_id: str | None
+    to_stage_name: str
+    from_status: ApplicationStatus | None
+    to_status: ApplicationStatus
+    disposition_reason_id: str | None
+    disposition_reason_name: str | None
+    note: str | None
+    changed_at: datetime
 
 
 class RankingResultRead(DomainModel):

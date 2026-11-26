@@ -6,6 +6,7 @@ import CandidateListPage from './CandidateListPage';
 import CandidateDetailPage from './CandidateDetailPage';
 import JobListPage from './JobListPage';
 import JobDetailPage from './JobDetailPage';
+import CandidateShell from './CandidateShell';
 import './style.css';
 
 const labels = {
@@ -105,6 +106,52 @@ function Status({ value }) {
   return <span className={`status status-${value}`}><i />{label(value)}</span>;
 }
 
+const normalizeEmail = value => value?.trim().toLowerCase() || null;
+const normalizePhone = value => value?.replace(/\D/g, '') || null;
+
+function CandidateMatches({ job, onAssign, onCreateCandidate }) {
+  const [matches, setMatches] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const ids = job.candidate_match_ids || [];
+  const idsKey = ids.join(',');
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    Promise.all(ids.map(id => fetch(`/api/candidates/${id}`).then(responseJson)
+      .catch(() => ({ id, full_name: 'Candidate record unavailable' }))))
+      .then(items => { if (active) setMatches(items); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [idsKey]);
+
+  const personal = job.profile?.personal_information || {};
+  const emails = new Set((personal.emails || []).map(normalizeEmail).filter(Boolean));
+  const phones = new Set((personal.phones || []).map(normalizePhone).filter(Boolean));
+  const evidence = candidate => {
+    const reasons = [];
+    if (emails.has(normalizeEmail(candidate.primary_email))) reasons.push('email');
+    if (phones.has(normalizePhone(candidate.primary_phone))) reasons.push('phone');
+    return reasons.length ? `Matching ${reasons.join(' and ')}` : 'Matching contact information';
+  };
+
+  return <section className="identity-review" aria-labelledby="identity-review-title">
+    <div className="identity-review-heading">
+      <div><span>Identity review required</span><h3 id="identity-review-title">Is this an existing candidate?</h3><p>The CV shares contact information with an existing profile. Confirm the person before attaching it.</p></div>
+      <strong>{ids.length} possible {ids.length === 1 ? 'match' : 'matches'}</strong>
+    </div>
+    <div className="candidate-match-list" aria-live="polite">
+      {loading && <p className="match-loading">Loading candidate details…</p>}
+      {!loading && matches.map(candidate => <article key={candidate.id}>
+        <span className="avatar">{(candidate.full_name || '?')[0].toUpperCase()}</span>
+        <div><h4>{candidate.full_name || 'Unnamed candidate'}</h4><p>{candidate.primary_email || candidate.primary_phone || 'Contact details unavailable'}</p><small>{evidence(candidate)}</small></div>
+        <button type="button" onClick={() => onAssign(candidate.id)}>Assign this CV</button>
+      </article>)}
+    </div>
+    <div className="identity-review-footer"><span>None of these people?</span><button className="secondary" type="button" onClick={onCreateCandidate}>Create a separate candidate</button></div>
+  </section>;
+}
+
 function Results({ job, busy, onDownload, onSave, onAssign, onCreateCandidate }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(null);
@@ -119,9 +166,8 @@ function Results({ job, busy, onDownload, onSave, onAssign, onCreateCandidate })
 
   if (!job?.profile) {
     return <div className="empty">
-      <div className={`spark-icon ${busy ? 'pulse' : ''}`}>✦</div>
-      <h3>{busy ? 'Reading your CV…' : job?.status === 'failed' ? 'Extraction failed' : 'Structured results appear here'}</h3>
-      <p>{job?.error || (busy ? 'The reader and extraction model are processing the document.' : 'Upload a CV or select a completed file from the sidebar.')}</p>
+      <h3>{busy ? 'Reading CV…' : job?.status === 'failed' ? 'Extraction failed' : 'No results'}</h3>
+      {job?.error && <p>{job.error}</p>}
     </div>;
   }
 
@@ -151,14 +197,10 @@ function Results({ job, busy, onDownload, onSave, onAssign, onCreateCandidate })
         </>}
       </div>
     </div>
-    {job.candidate_match_status === 'needs_review' && <div className="match-review">
-      <strong>Possible existing candidate</strong>
-      <p>This CV has matching contact details. Assign it to the correct candidate or create a separate profile.</p>
-      <div>{job.candidate_match_ids.map(id => <button key={id} onClick={() => onAssign(id)}>Assign to {id.slice(0, 8)}</button>)}<button className="secondary" onClick={onCreateCandidate}>Create separate candidate</button></div>
-    </div>}
+    {job.candidate_match_status === 'needs_review' && <CandidateMatches job={job} onAssign={onAssign} onCreateCandidate={onCreateCandidate} />}
     {job.candidate_id && <Link className="candidate-result-link" to={`/candidates/${job.candidate_id}`}>Open candidate profile</Link>}
     {message && <p className={message === 'Saved' ? 'save-message' : 'save-message save-error'} role="status">{message}</p>}
-    {Object.entries(job.profile).filter(([key]) => !hidden.has(key)).map(([key, value]) =>
+    {Object.entries(job.profile).filter(([key, value]) => !hidden.has(key) && (editing || present(value))).map(([key, value]) =>
       <section className="result-section" key={key}>
         <h3>{label(key)}{Array.isArray(value) && <span className="count">{value.length}</span>}</h3>
         {editing
@@ -177,6 +219,7 @@ function ExtractionPage() {
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
   const [search, setSearch] = useState('');
+  const [reviewOnly, setReviewOnly] = useState(false);
   const [deleting, setDeleting] = useState(null);
   const [connected, setConnected] = useState(false);
   const input = useRef();
@@ -230,7 +273,17 @@ function ExtractionPage() {
     setFile(selected);
     setJob(null);
     setError('');
+    setReviewOnly(false);
     setView('upload');
+  }
+
+  function openLibrary(onlyReviews = false) {
+    setFile(null);
+    setText('');
+    setJob(null);
+    setReviewOnly(onlyReviews);
+    setView('files');
+    loadJobs();
   }
 
   function newExtraction() {
@@ -245,7 +298,8 @@ function ExtractionPage() {
     setFile(null);
     setJob(selected);
     setError('');
-    setView('upload');
+    setReviewOnly(false);
+    setView('files');
   }
 
   async function extract() {
@@ -278,7 +332,9 @@ function ExtractionPage() {
   async function resolveCandidate(path, options) {
     try {
       const response = await fetch(`/api${path}`, options).then(responseJson);
-      setJob(current => ({ ...current, candidate_id: response.id, candidate_match_status: 'assigned', candidate_match_ids: [] }));
+      const resolved = { candidate_id: response.id, candidate_match_status: 'assigned', candidate_match_ids: [] };
+      setJob(current => ({ ...current, ...resolved }));
+      setJobs(current => current.map(item => item.id === job.id ? { ...item, ...resolved } : item));
       setError('');
     } catch (problem) {
       setError(problem.message);
@@ -316,49 +372,55 @@ function ExtractionPage() {
   }
 
   const query = search.trim().toLowerCase();
-  const filteredJobs = query
-    ? jobs.filter(item => `${item.filename} ${item.status}`.toLowerCase().includes(query))
-    : jobs;
+  const reviewCount = jobs.filter(item => item.candidate_match_status === 'needs_review').length;
+  const filteredJobs = jobs.filter(item =>
+    (!query || `${item.filename} ${item.status}`.toLowerCase().includes(query)) &&
+    (!reviewOnly || item.candidate_match_status === 'needs_review'));
 
   const previewName = file?.name || job?.filename;
   const previewSource = previewName?.toLowerCase().endsWith('.pdf')
     ? (file || job.source_url)
     : null;
 
-  return <div className="app-shell">
-    <aside className="sidebar">
-      <div className="brand"><span>CV</span><strong>CV Management</strong></div>
-      <nav aria-label="Main navigation">
-        <Link className="nav-link" to="/candidates"><span>C</span>Candidates</Link>
-        <button className={view === 'upload' ? 'active' : ''} onClick={newExtraction}><span>＋</span>New extraction</button>
-        <button className={view === 'files' ? 'active' : ''} onClick={() => { setView('files'); loadJobs(); }}><span>▤</span>Files <b>{jobs.length}</b></button>
-      </nav>
-      <div className="recent">
-        <p>RECENT FILES</p>
-        {jobs.slice(0, 5).map(item => <button key={item.id} onClick={() => openJob(item)} title={item.filename}>
-          <span className="file-mark">{item.filename.split('.').pop().toUpperCase()}</span>
-          <span><strong>{item.filename}</strong><small>{label(item.status)}</small></span>
-        </button>)}
-        {!jobs.length && <small>No files yet</small>}
-      </div>
-      <div className="connection"><i className={connected ? 'online' : ''} />{connected ? 'API connected' : 'API unavailable'}</div>
-    </aside>
+  const documentWorkspace = <div className="workspace">
+    <section className="panel">
+      <div className="panel-heading"><h2>Original document</h2>{(file || job) && <span className="badge">{(file?.name || job.filename).split('.').pop().toUpperCase()}</span>}</div>
+      <div className="document">{previewSource ? <PdfPreview key={file ? file.name + file.lastModified : job.id} source={previewSource} /> : text ? <pre>{text}</pre> : <div className="empty"><h3>No document selected</h3></div>}</div>
+    </section>
+    <section className="panel">
+      <div className="panel-heading"><h2>Extracted information</h2></div>
+      <div className="results"><Results job={job} busy={busy} onDownload={download} onSave={saveProfile} onAssign={candidate_id => resolveCandidate(`/documents/${job.id}/assign`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ candidate_id }) })} onCreateCandidate={() => resolveCandidate(`/documents/${job.id}/confirm-new-candidate`, { method: 'POST' })} /></div>
+    </section>
+  </div>;
 
-    <main>
-      {view === 'files' ? <section className="files-page">
-        <div className="page-heading"><div><span className="eyebrow">CV LIBRARY</span><h1>Candidate documents</h1><p>Search, review, edit, export or remove stored CVs.</p></div><button onClick={newExtraction}>＋ Upload CV</button></div>
+  return <CandidateShell>
+      <div className="extraction-commandbar">
+        <div className="workspace-tabs" role="tablist" aria-label="Extraction workspace">
+          <button role="tab" aria-selected={view === 'upload'} className={view === 'upload' ? 'active' : ''} onClick={newExtraction}>New extraction</button>
+          <button role="tab" aria-selected={view === 'files' && !reviewOnly} className={view === 'files' && !reviewOnly ? 'active' : ''} onClick={() => openLibrary(false)}>CV library <b>{jobs.length}</b></button>
+          <button role="tab" aria-selected={view === 'files' && reviewOnly} className={view === 'files' && reviewOnly ? 'active review' : 'review'} disabled={!reviewCount} onClick={() => openLibrary(true)}>Identity review <b>{reviewCount}</b></button>
+        </div>
+        <span className={`api-status ${connected ? 'online' : ''}`}><i />{connected ? 'API connected' : 'API unavailable'}</span>
+      </div>
+      {view === 'files' ? job ? <section className="library-detail">
+        <button className="back-link" type="button" onClick={() => openLibrary(false)}>← CV library</button>
+        <div className="page-heading"><h1>{job.filename}</h1><Status value={job.status} /></div>
+        {error && <div className="error" role="alert">{error}</div>}
+        {documentWorkspace}
+      </section> : <section className="files-page">
+        <div className="page-heading"><h1>CV library</h1><button onClick={newExtraction}>Upload CV</button></div>
         <div className="library-toolbar">
           <label className="search-box">
             <span>Search</span>
             <input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search by file name or status" />
           </label>
-          <span>{filteredJobs.length} of {jobs.length} CVs</span>
+          <span>{reviewOnly ? `${filteredJobs.length} awaiting identity review` : `${filteredJobs.length} of ${jobs.length} CVs`}</span>
         </div>
         {error && <div className="error" role="alert">{error}</div>}
         <div className="file-list">
           <div className="file-list-head"><span>Name</span><span>Status</span><span>Duration</span><span>Actions</span></div>
           {filteredJobs.map(item => <div className="file-row" key={item.id}>
-            <span className="file-name"><strong>{item.filename}</strong></span>
+            <span className="file-name"><strong>{item.filename}</strong>{item.candidate_match_status === 'needs_review' && <small>Identity review required</small>}</span>
             <Status value={item.status} />
             <span className="duration">{duration(item.seconds)}</span>
             <span className="row-actions">
@@ -367,10 +429,10 @@ function ExtractionPage() {
             </span>
           </div>)}
           {!jobs.length && <div className="library-empty"><span>□</span><h2>No files yet</h2><p>Your uploaded CVs and extraction results will appear here.</p><button onClick={newExtraction}>Upload your first CV</button></div>}
-          {!!jobs.length && !filteredJobs.length && <div className="library-empty"><h2>No matching CVs</h2><p>Try another file name or status.</p></div>}
+          {!!jobs.length && !filteredJobs.length && <div className="library-empty"><h2>{reviewOnly ? 'No identity reviews' : 'No matching CVs'}</h2><p>{reviewOnly ? 'Every CV is assigned to a candidate.' : 'Try another file name or status.'}</p></div>}
         </div>
       </section> : <>
-        <div className="page-heading"><div><span className="eyebrow">EXTRACTION WORKSPACE</span><h1>{job && !file ? job.filename : 'New extraction'}</h1><p>Upload a CV, compare the original, and review every extracted field.</p></div>{job && <Status value={job.status} />}</div>
+        <div className="page-heading"><h1>New extraction</h1>{job && <Status value={job.status} />}</div>
 
         <section className="upload" onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); choose(event.dataTransfer.files[0]); }}>
           <div className="upload-icon">↑</div>
@@ -381,19 +443,9 @@ function ExtractionPage() {
         </section>
 
         {error && <div className="error" role="alert">{error}</div>}
-        <div className="workspace">
-          <section className="panel">
-            <div className="panel-heading"><h2>Original document</h2>{(file || job) && <span className="badge">{(file?.name || job.filename).split('.').pop().toUpperCase()}</span>}</div>
-            <div className="document">{previewSource ? <PdfPreview key={file ? file.name + file.lastModified : job.id} source={previewSource} /> : text ? <pre>{text}</pre> : <div className="empty"><div className="paper-icon">≡</div><h3>No document selected</h3><p>Choose a file above or open one from your file library.</p></div>}</div>
-          </section>
-          <section className="panel">
-            <div className="panel-heading"><h2>Extracted information</h2></div>
-            <div className="results"><Results job={job} busy={busy} onDownload={download} onSave={saveProfile} onAssign={candidate_id => resolveCandidate(`/documents/${job.id}/assign`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ candidate_id }) })} onCreateCandidate={() => resolveCandidate(`/documents/${job.id}/confirm-new-candidate`, { method: 'POST' })} /></div>
-          </section>
-        </div>
+        {documentWorkspace}
       </>}
-    </main>
-  </div>;
+  </CandidateShell>;
 }
 
 function App() {

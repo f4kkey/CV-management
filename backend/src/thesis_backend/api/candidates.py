@@ -1,6 +1,6 @@
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -126,6 +126,21 @@ def create_candidate(payload: CandidateCreate, db: Session = Depends(get_db)):
 @router.get("/{candidate_id}", response_model=CandidateDetail)
 def get_candidate(candidate_id: str, db: Session = Depends(get_db)):
     return detail_data(require_candidate(db, candidate_id))
+
+
+@router.delete("/{candidate_id}", status_code=204)
+def delete_candidate(candidate_id: str, db: Session = Depends(get_db)):
+    candidate = require_candidate(db, candidate_id)
+    try:
+        candidate_service.delete_candidate(db, candidate)
+        db.commit()
+    except candidate_service.CandidateHasApplicationsError:
+        db.rollback()
+        raise HTTPException(
+            409,
+            "Remove this candidate from all job applications before deleting.",
+        )
+    return Response(status_code=204)
 
 
 @router.patch("/{candidate_id}/profile", response_model=CandidateDetail)

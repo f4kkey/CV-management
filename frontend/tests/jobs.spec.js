@@ -21,6 +21,9 @@ test('job creation, editing, requirements and opening', async ({ page }) => {
     stored = { ...stored, requirement_count: 1, requirements: [requirement] };
     await route.fulfill({ status: 201, json: requirement });
   });
+  await page.route('**/api/jobs/job-1/applications?*', route => route.fulfill({ json: { items: [], page: 1, page_size: 100, total: 0 } }));
+  await page.route('**/api/jobs/job-1/stages', route => route.fulfill({ json: [] }));
+  await page.route('**/api/disposition-reasons', route => route.fulfill({ json: [] }));
   await page.route('**/api/jobs/job-1/requirements/requirement-1', async route => {
     const body = route.request().postDataJSON();
     expect(Object.keys(body).sort()).toEqual(['category', 'description', 'evidence_policy', 'label', 'minimum_value', 'position', 'required', 'target_value', 'weight']);
@@ -33,6 +36,7 @@ test('job creation, editing, requirements and opening', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Jobs' })).toBeVisible();
   await page.getByText('Backend Engineer').click();
   await expect(page.getByRole('heading', { name: 'Backend Engineer' })).toBeVisible();
+  await page.getByRole('tab', { name: /Requirements/ }).click();
   await page.getByRole('button', { name: 'Add requirement' }).click();
   await page.getByLabel('Label').fill('Python');
   await page.getByRole('button', { name: 'Save requirement' }).click();
@@ -42,4 +46,16 @@ test('job creation, editing, requirements and opening', async ({ page }) => {
   await page.getByRole('button', { name: 'Save requirement' }).click();
   await page.getByRole('button', { name: 'Open job' }).click();
   await expect(page.getByText('open', { exact: true })).toBeVisible();
+});
+
+test('Extraction navigation opens the extraction workspace from Jobs', async ({ page }) => {
+  await page.route('**/api/jobs?*', route => route.fulfill({ json: { items: [], page: 1, page_size: 25, total: 0 } }));
+  await page.route('**/api/health', route => route.fulfill({ json: { status: 'ok' } }));
+  await page.route('**/api/extractions', route => route.fulfill({ json: [] }));
+
+  await page.goto('/jobs');
+  await page.getByRole('link', { name: 'Extraction' }).click();
+
+  await expect(page).toHaveURL(/\/extract$/);
+  await expect(page.getByRole('heading', { name: 'New extraction' })).toBeVisible();
 });

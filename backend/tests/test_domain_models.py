@@ -12,8 +12,22 @@ from thesis_backend.models import (
     ExtractionJob,
     Job,
     JobRequirement,
+    JobStage,
     RankingResult,
 )
+
+
+def make_application(candidate, job):
+    stage = JobStage(
+        job=job,
+        name="Application Review",
+        normalized_name="application review",
+        kind="active",
+        position=0,
+        is_initial=True,
+        active=True,
+    )
+    return Application(candidate=candidate, job=job, current_stage=stage)
 
 
 @pytest.fixture
@@ -62,8 +76,8 @@ def test_core_relationships(session):
         [
             first,
             second,
-            Application(candidate=candidate, job=first_job),
-            Application(candidate=candidate, job=second_job),
+            make_application(candidate, first_job),
+            make_application(candidate, second_job),
         ]
     )
     session.commit()
@@ -78,8 +92,8 @@ def test_candidate_job_pair_is_unique(session):
     job = Job(title="One job")
     session.add_all(
         [
-            Application(candidate=candidate, job=job),
-            Application(candidate=candidate, job=job),
+            make_application(candidate, job),
+            Application(candidate=candidate, job=job, current_stage=job.stages[0]),
         ]
     )
     with pytest.raises(IntegrityError):
@@ -96,7 +110,7 @@ def test_candidate_job_pair_is_unique(session):
 def test_database_checks_reject_invalid_values(session, record):
     candidate = Candidate(full_name="Candidate")
     job = Job(title="Job")
-    application = Application(candidate=candidate, job=job)
+    application = make_application(candidate, job)
     if isinstance(record, JobRequirement):
         record.job = job
     else:
@@ -109,7 +123,7 @@ def test_database_checks_reject_invalid_values(session, record):
 def test_deleting_application_deletes_only_its_rankings(session):
     candidate = Candidate(full_name="Candidate")
     job = Job(title="Job")
-    application = Application(candidate=candidate, job=job)
+    application = make_application(candidate, job)
     application.ranking_results.append(
         RankingResult(method="baseline", overall_score=80)
     )

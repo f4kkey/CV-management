@@ -12,6 +12,10 @@ from thesis_backend.schemas.domain import (
     JobRequirementCreate,
     JobRequirementRead,
     JobRequirementUpdate,
+    JobStageCreate,
+    JobStageOrder,
+    JobStageRead,
+    JobStageUpdate,
     JobUpdate,
     RequirementOrder,
 )
@@ -36,6 +40,12 @@ def commit_or_error(db: Session, action):
     except job_service.DuplicateRequirementError:
         db.rollback()
         raise HTTPException(409, "This job already has that requirement.")
+    except job_service.DuplicateStageError:
+        db.rollback()
+        raise HTTPException(409, "This job already has a stage with that name.")
+    except job_service.StageConflictError as error:
+        db.rollback()
+        raise HTTPException(409, str(error))
     except job_service.JobStateError as error:
         db.rollback()
         raise HTTPException(409, str(error))
@@ -49,6 +59,13 @@ def find_requirement(job, requirement_id: str):
     if requirement is None:
         raise HTTPException(404, "Requirement not found.")
     return requirement
+
+
+def find_stage(job, stage_id: str):
+    try:
+        return job_service.require_stage(job, stage_id)
+    except LookupError:
+        raise HTTPException(404, "Stage not found.")
 
 
 @router.get("", response_model=JobPage)
@@ -94,6 +111,60 @@ def create_job(payload: JobCreate, db: Session = Depends(get_db)):
 @router.get("/{job_id}", response_model=JobRead)
 def get_job(job_id: str, db: Session = Depends(get_db)):
     return job_service.job_payload(require_job(db, job_id), detail=True)
+
+
+@router.get("/{job_id}/stages", response_model=list[JobStageRead])
+def list_stages(job_id: str, db: Session = Depends(get_db)):
+    job = require_job(db, job_id)
+    return [
+        job_service.stage_payload(job, stage)
+        for stage in sorted(job.stages, key=lambda item: (item.position, item.id))
+        if stage.active
+    ]
+
+
+@router.post("/{job_id}/stages", response_model=JobStageRead, status_code=201)
+def create_stage(
+    job_id: str,
+    payload: JobStageCreate,
+    db: Session = Depends(get_db),
+):
+    job = require_job(db, job_id)
+    stage = commit_or_error(db, lambda: job_service.create_stage(db, job, payload))
+    refreshed = require_job(db, job_id)
+    return job_service.stage_payload(refreshed, find_stage(refreshed, stage.id))
+
+
+@router.patch("/{job_id}/stages/{stage_id}", response_model=JobStageRead)
+def update_stage(
+    job_id: str,
+    stage_id: str,
+    payload: JobStageUpdate,
+    db: Session = Depends(get_db),
+):
+    job = require_job(db, job_id)
+    stage = find_stage(job, stage_id)
+    commit_or_error(db, lambda: job_service.update_stage(db, job, stage, payload))
+    refreshed = require_job(db, job_id)
+    return job_service.stage_payload(refreshed, find_stage(refreshed, stage_id))
+
+
+@router.put("/{job_id}/stages/order", response_model=list[JobStageRead])
+def reorder_stages(
+    job_id: str,
+    payload: JobStageOrder,
+    db: Session = Depends(get_db),
+):
+    job = require_job(db, job_id)
+    commit_or_error(db, lambda: job_service.reorder_stages(job, payload.stage_ids))
+    return list_stages(job_id, db)
+
+
+@router.delete("/{job_id}/stages/{stage_id}", status_code=204)
+def deactivate_stage(job_id: str, stage_id: str, db: Session = Depends(get_db)):
+    job = require_job(db, job_id)
+    stage = find_stage(job, stage_id)
+    commit_or_error(db, lambda: job_service.deactivate_stage(db, job, stage))
 
 
 @router.patch("/{job_id}", response_model=JobRead)

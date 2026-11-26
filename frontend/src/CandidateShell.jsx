@@ -10,7 +10,6 @@ export default function CandidateShell({ children }) {
         <NavLink className="nav-link" to="/jobs"><span>J</span>Jobs</NavLink>
         <NavLink className="nav-link" to="/extract"><span>+</span>Extraction</NavLink>
       </nav>
-      <div className="sidebar-note"><strong>Candidate workspace</strong><span>Review profiles, CV versions, notes and tags.</span></div>
     </aside>
     <main>{children}</main>
   </div>;
