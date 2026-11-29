@@ -229,6 +229,7 @@ def list_candidates(
         .options(
             selectinload(Candidate.documents),
             selectinload(Candidate.tags),
+            selectinload(Candidate.applications),
         )
         .order_by(order, Candidate.id)
         .offset((page - 1) * page_size)
@@ -261,6 +262,10 @@ def candidate_summary(candidate: Candidate) -> dict[str, Any]:
         "created_at": candidate.created_at,
         "updated_at": candidate.updated_at,
         "document_count": len(candidate.documents),
+        "application_count": len(candidate.applications),
+        "active_application_count": sum(
+            item.status == "active" for item in candidate.applications
+        ),
         "skills": candidate_skills(candidate),
         "tags": [tag.name for tag in candidate.tags],
     }

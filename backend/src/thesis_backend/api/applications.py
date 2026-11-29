@@ -92,6 +92,35 @@ def list_for(
     return page_payload(items, total, page, page_size)
 
 
+@router.get("", response_model=ApplicationPage)
+def list_all_applications(
+    job_id: str | None = None,
+    stage_id: str | None = None,
+    status: Literal["active", "hired", "rejected", "withdrawn"] | None = None,
+    q: str | None = None,
+    priority: int | None = Query(default=None, ge=1, le=5),
+    source: str | None = Query(default=None, max_length=100),
+    sort: Literal["stage_changed_at", "applied_at", "priority", "stage", "status"] = "stage_changed_at",
+    direction: Literal["asc", "desc"] = "desc",
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=25, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
+    return list_for(
+        db,
+        job_id=job_id,
+        stage_id=stage_id,
+        status=status,
+        q=q,
+        priority=priority,
+        source=source,
+        sort=sort,
+        direction=direction,
+        page=page,
+        page_size=page_size,
+    )
+
+
 @router.post("", response_model=ApplicationRead, status_code=201)
 def create_application(payload: ApplicationCreate, db: Session = Depends(get_db)):
     application = commit_or_error(

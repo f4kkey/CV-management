@@ -42,10 +42,10 @@ test('upload preview, progress and structured fields on desktop and mobile', asy
     id: 'candidate-1', full_name: 'Jessica Claire', primary_email: 'jessica@example.test', primary_phone: null,
   } }));
   await page.goto('/extract');
-  await expect(page.getByRole('heading', { name: 'New extraction' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Import CV' })).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Jobs' })).toHaveAttribute('href', '/jobs');
-  await expect(page.getByRole('link', { name: 'Extraction' })).toHaveClass(/active/);
+  await expect(page.getByRole('link', { name: 'Import CV' })).toHaveClass(/active/);
   await page.locator('input[type=file]').setInputFiles({ name: 'sample.txt', mimeType: 'text/plain', buffer: Buffer.from('JESSICA CLAIRE\nPython developer') });
   await expect(page.locator('pre')).toContainText('Python developer');
   await page.getByRole('button', { name: 'Extract information' }).click();
@@ -70,8 +70,9 @@ test('upload preview, progress and structured fields on desktop and mobile', asy
   await expect(page.getByText('CV Management', { exact: true })).toBeVisible();
   await expect(page.getByText('Source-check warnings', { exact: false })).toHaveCount(0);
   await expect(page.locator('.progress')).toHaveCount(0);
-  await page.getByRole('tab', { name: /Identity review/ }).click();
+  await page.getByRole('link', { name: 'Open CV library' }).click();
   await expect(page.getByRole('heading', { name: 'CV library' })).toBeVisible();
+  await page.getByRole('button', { name: /Needs identity review/ }).click();
   await expect(page.locator('.file-row')).toContainText('Identity review required');
   await page.getByPlaceholder('Search by file name or status').fill('missing');
   await expect(page.getByRole('heading', { name: 'No identity reviews' })).toBeVisible();
@@ -79,18 +80,17 @@ test('upload preview, progress and structured fields on desktop and mobile', asy
   await expect(page.locator('.file-row')).toContainText('sample.txt');
   await expect(page.locator('.file-name i')).toHaveCount(0);
   await page.locator('.file-row').getByRole('button', { name: 'Open' }).click();
-  await expect(page.getByRole('tab', { name: /CV library/ })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('heading', { name: 'sample.txt' })).toBeVisible();
-  await expect(page.locator('.results')).toContainText('JESSICA CLAIRE');
+  await expect(page.locator('.results')).toContainText('Jessica Claire');
   await page.locator('.results').evaluate(element => element.scrollTop = 0);
   await page.screenshot({ path: 'test-results/desktop.png', fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole('heading', { name: 'Extracted information' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: 'test-results/mobile.png', fullPage: true });
-  await page.getByRole('tab', { name: /CV library/ }).click();
-  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button', { name: 'CV library' }).click();
   await page.locator('.file-row').getByRole('button', { name: 'Delete' }).click();
+  await page.getByRole('button', { name: 'Delete CV' }).click();
   await expect(page.locator('.file-row')).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'No files yet' })).toBeVisible();
   expect(errors).toEqual([]);

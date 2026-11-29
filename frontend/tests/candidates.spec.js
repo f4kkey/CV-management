@@ -16,7 +16,7 @@ const candidate = {
 test('candidate list, detail and profile editing', async ({ page }) => {
   let stored = structuredClone(candidate);
   let deleted = false;
-  await page.route('**/api/candidates?*', route => route.fulfill({ json: { items: [{ ...stored, document_count: 0, skills: ['Python'], tags: [] }], page: 1, page_size: 100, total: 1 } }));
+  await page.route('**/api/candidates?*', route => route.fulfill({ json: { items: [{ ...stored, document_count: 0, application_count: 0, active_application_count: 0, skills: ['Python'], tags: [] }], page: 1, page_size: 100, total: 1 } }));
   await page.route('**/api/candidates/candidate-1/profile', async route => {
     if (route.request().method() === 'PATCH') {
       const body = route.request().postDataJSON();
@@ -40,7 +40,7 @@ test('candidate list, detail and profile editing', async ({ page }) => {
   await expect(page.getByText(/VERSION/)).toHaveCount(0);
   await expect(page.getByText('Recruiter-approved record')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Archive' })).toHaveCount(0);
-  await expect(page.locator('.back-link')).toHaveText('← Candidates');
+  await expect(page.locator('.back-link')).toContainText('Candidates');
   await page.getByRole('tab', { name: /CVs/ }).click();
   await expect(page.getByText('No CVs.')).toBeVisible();
   await page.getByRole('tab', { name: 'Profile' }).click();

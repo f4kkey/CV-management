@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api, jsonOptions } from './api';
 import CandidateShell from './CandidateShell';
-import JobApplications from './JobApplications';
+import { JobProcessSummary } from './JobApplications';
+import Icon from './Icon';
 
 const blankRequirement = {
   category: 'skill', label: '', description: '', required: false, weight: 3,
@@ -68,18 +69,33 @@ function RequirementForm({ initial, onSave, onCancel, disabled }) {
 
 export default function JobDetailPage() {
   const { jobId } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [job, setJob] = useState(null);
   const [editingRequirement, setEditingRequirement] = useState(null);
   const [addingRequirement, setAddingRequirement] = useState(false);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  const [tab, setTab] = useState('overview');
+  const requestedTab = searchParams.get('tab');
+  const [tab, setTab] = useState(['overview', 'requirements', 'process'].includes(requestedTab) ? requestedTab : requestedTab === 'pipeline' ? 'process' : 'overview');
+  const [confirmingRequirement, setConfirmingRequirement] = useState(null);
+  const requirementDialog = useRef();
 
   async function load() {
     try { setJob(await api(`/jobs/${jobId}`)); setError(''); }
     catch (problem) { setError(problem.message); }
   }
   useEffect(() => { load(); }, [jobId]);
+  useEffect(() => {
+    const dialog = requirementDialog.current;
+    if (!dialog) return;
+    if (confirmingRequirement && !dialog.open) dialog.showModal();
+    if (!confirmingRequirement && dialog.open) dialog.close();
+  }, [confirmingRequirement]);
+
+  function selectTab(value) {
+    setTab(value);
+    setSearchParams({ tab: value }, { replace: true });
+  }
 
   async function action(path, options = { method: 'POST' }) {
     setSaving(true);
@@ -100,7 +116,7 @@ export default function JobDetailPage() {
   }
 
   async function removeRequirement(requirement) {
-    if (!window.confirm(`Remove “${requirement.label}”?`)) return;
+    setConfirmingRequirement(null);
     setSaving(true);
     try { await api(`/jobs/${jobId}/requirements/${requirement.id}`, { method: 'DELETE' }); await load(); }
     catch (problem) { setError(problem.message); }
@@ -115,11 +131,12 @@ export default function JobDetailPage() {
     await action('/requirements/order', jsonOptions('PUT', { requirement_ids: ids }));
   }
 
-  if (!job) return <CandidateShell><Link className="back-link" to="/jobs">← Jobs</Link>{error ? <div className="error">{error}</div> : <div className="loading-line">Loading job…</div>}</CandidateShell>;
+  if (!job) return <CandidateShell><Link className="back-link" to="/jobs"><Icon name="arrowLeft" size={15} /> Jobs</Link>{error ? <div className="error">{error}</div> : <div className="loading-line">Loading job…</div>}</CandidateShell>;
   const archived = job.status === 'archived';
   return <CandidateShell>
-    <Link className="back-link" to="/jobs">← Jobs</Link>
-    <div className="job-title"><div><span className={`job-status ${job.status}`}>{job.status}</span><h1>{job.title}</h1><p>{job.department || 'No department'} · {job.location || 'No location'}</p></div><div className="title-actions">
+    <Link className="back-link" to="/jobs"><Icon name="arrowLeft" size={15} /> Jobs</Link>
+    <div className="job-title"><div><span className={`job-status ${job.status}`}>{job.status}</span><h1>{job.title}</h1><p>{job.department || 'No department'} · {job.location || 'No location'}</p><div className="job-title-metrics"><span><strong>{job.active_application_count}</strong> active</span><span><strong>{job.application_count}</strong> total applications</span><span><strong>{job.hired_count}</strong> hired</span></div></div><div className="title-actions">
+      {['open', 'paused'].includes(job.status) && <Link className="button secondary" to={`/pipeline?job=${job.id}`}>Open pipeline</Link>}
       {job.status === 'draft' && <button disabled={saving} onClick={() => action('/open')}>Open job</button>}
       {job.status === 'open' && <><button className="secondary" disabled={saving} onClick={() => action('/pause')}>Pause</button><button disabled={saving} onClick={() => action('/close')}>Close</button></>}
       {job.status === 'paused' && <><button disabled={saving} onClick={() => action('/open')}>Reopen</button><button className="secondary" disabled={saving} onClick={() => action('/close')}>Close</button></>}
@@ -128,10 +145,13 @@ export default function JobDetailPage() {
     </div></div>
     {error && <div className="error" role="alert">{error}</div>}
     {archived && <div className="archive-banner">This job is archived. Restore it before editing.</div>}
+    <dialog ref={requirementDialog} className="confirm-dialog" onCancel={() => setConfirmingRequirement(null)} onClick={event => { if (event.target === event.currentTarget) setConfirmingRequirement(null); }}>
+      {confirmingRequirement && <><div className="confirm-dialog-content"><h2>Remove {confirmingRequirement.label}?</h2><p>This requirement will no longer be used for this job. The action cannot be undone.</p></div><div className="confirm-dialog-actions"><button className="secondary" autoFocus onClick={() => setConfirmingRequirement(null)}>Cancel</button><button className="danger" onClick={() => removeRequirement(confirmingRequirement)}>Remove requirement</button></div></>}
+    </dialog>
     <div className="job-tabs" role="tablist" aria-label="Job workspace">
-      <button role="tab" aria-selected={tab === 'overview'} className={tab === 'overview' ? 'active' : ''} onClick={() => setTab('overview')}>Overview</button>
-      <button role="tab" aria-selected={tab === 'requirements'} className={tab === 'requirements' ? 'active' : ''} onClick={() => setTab('requirements')}>Requirements <b>{job.requirement_count}</b></button>
-      <button role="tab" aria-selected={tab === 'pipeline'} className={tab === 'pipeline' ? 'active' : ''} onClick={() => setTab('pipeline')}>Pipeline</button>
+      <button role="tab" aria-selected={tab === 'overview'} className={tab === 'overview' ? 'active' : ''} onClick={() => selectTab('overview')}>Overview</button>
+      <button role="tab" aria-selected={tab === 'requirements'} className={tab === 'requirements' ? 'active' : ''} onClick={() => selectTab('requirements')}>Requirements <b>{job.requirement_count}</b></button>
+      <button role="tab" aria-selected={tab === 'process'} className={tab === 'process' ? 'active' : ''} onClick={() => selectTab('process')}>Hiring process <b>{job.active_application_count}</b></button>
     </div>
     {tab === 'overview' && <div className="job-overview">
       <JobForm job={job} disabled={saving || archived} onSave={payload => action('', jsonOptions('PATCH', payload))} />
@@ -144,11 +164,11 @@ export default function JobDetailPage() {
           {job.requirements.map((requirement, index) => <article key={requirement.id}>
             <div className="requirement-weight"><strong>{Math.round(requirement.normalized_weight * 100)}%</strong><small>weight {requirement.weight}/5</small></div>
             <div><div className="requirement-heading"><span className={requirement.required ? 'required' : 'preferred'}>{requirement.required ? 'Required' : 'Preferred'}</span><small>{requirement.category.replaceAll('_', ' ')}</small></div><h3>{requirement.label}</h3>{requirement.description && <p>{requirement.description}</p>}<small>{requirement.target_value ? `Target: ${requirement.target_value}` : ''}{requirement.minimum_value != null ? ` Minimum: ${requirement.minimum_value}` : ''}</small></div>
-            <div className="requirement-actions"><button className="text-button" disabled={saving || archived || index === 0} onClick={() => moveRequirement(index, -1)}>↑</button><button className="text-button" disabled={saving || archived || index === job.requirements.length - 1} onClick={() => moveRequirement(index, 1)}>↓</button><button className="text-button" disabled={saving || archived} onClick={() => { setAddingRequirement(false); setEditingRequirement(requirement); }}>Edit</button><button className="danger-text" disabled={saving || archived} onClick={() => removeRequirement(requirement)}>Remove</button></div>
+            <div className="requirement-actions"><button className="text-button" disabled={saving || archived || index === 0} onClick={() => moveRequirement(index, -1)}>Move up</button><button className="text-button" disabled={saving || archived || index === job.requirements.length - 1} onClick={() => moveRequirement(index, 1)}>Move down</button><button className="text-button" disabled={saving || archived} onClick={() => { setAddingRequirement(false); setEditingRequirement(requirement); }}>Edit</button><button className="danger-text" disabled={saving || archived} onClick={() => setConfirmingRequirement(requirement)}>Remove</button></div>
           </article>)}
           {!job.requirements.length && !addingRequirement && <div className="library-empty"><h2>No requirements yet</h2><p>Add at least one before opening the job.</p></div>}
         </div>
       </section>}
-    {tab === 'pipeline' && <JobApplications job={job} />}
+    {tab === 'process' && <JobProcessSummary job={job} />}
   </CandidateShell>;
 }

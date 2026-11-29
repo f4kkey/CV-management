@@ -1,4 +1,5 @@
 import React from 'react';
+import Icon from './Icon';
 
 const fields = {
   work_experience: ['job_title', 'company', 'location', 'start_date', 'end_date'],
@@ -21,7 +22,7 @@ function RecordList({ name, value, onChange }) {
   const records = value || [];
   const update = (index, field, next) => onChange(records.map((item, position) => position === index ? { ...item, [field]: next } : item));
   return <section className="editor-group">
-    <div className="editor-heading"><h3>{title(name)}</h3><button type="button" className="secondary" onClick={() => onChange([...records, {}])}>+ Add</button></div>
+    <div className="editor-heading"><h3>{title(name)}</h3><button type="button" className="secondary" onClick={() => onChange([...records, {}])}><Icon name="plus" size={14} /> Add</button></div>
     {records.map((record, index) => <div className="editor-record" key={index}>
       <div className="form-grid">
         {fields[name].map(field => <TextField key={field} name={field} value={record[field]} onChange={next => update(index, field, next || null)} multiline={field === 'description'} />)}

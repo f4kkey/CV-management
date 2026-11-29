@@ -94,6 +94,23 @@ def test_application_creation_listing_and_independent_job_stages(app_client):
         f"/api/candidates/{candidate['id']}/applications"
     ).json()
     assert candidate_page["total"] == 2
+    global_page = client.get(
+        "/api/applications", params={"status": "active", "q": "Ada"}
+    ).json()
+    assert global_page["total"] == 2
+    assert {item["job"]["id"] for item in global_page["items"]} == {
+        first_job["id"], second_job["id"]
+    }
+
+    jobs = client.get("/api/jobs", params={"page_size": 100}).json()["items"]
+    first_summary = next(item for item in jobs if item["id"] == first_job["id"])
+    assert first_summary["application_count"] == 1
+    assert first_summary["active_application_count"] == 1
+    assert sum(item["count"] for item in first_summary["stage_counts"]) == 1
+
+    candidates = client.get("/api/candidates").json()["items"]
+    assert candidates[0]["application_count"] == 2
+    assert candidates[0]["active_application_count"] == 2
 
 
 def test_duplicate_wrong_cv_and_closed_job_are_rejected(app_client):

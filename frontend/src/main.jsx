@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Link, Route, Routes, useNavigate } from 'react-router-dom';
 import PdfPreview from './PdfPreview';
 import CandidateListPage from './CandidateListPage';
 import CandidateDetailPage from './CandidateDetailPage';
 import JobListPage from './JobListPage';
 import JobDetailPage from './JobDetailPage';
 import CandidateShell from './CandidateShell';
+import OverviewPage from './OverviewPage';
+import PipelinePage from './PipelinePage';
+import Icon from './Icon';
 import './style.css';
 
 const labels = {
@@ -79,9 +82,9 @@ function Editor({ value, onChange, fieldKey, sectionKey }) {
           sectionKey={sectionKey}
           onChange={next => onChange(value.map((current, itemIndex) => itemIndex === index ? next : current))}
         />
-        <button className="remove-button" type="button" aria-label={`Remove ${label(fieldKey)} ${index + 1}`} onClick={() => onChange(value.filter((_, itemIndex) => itemIndex !== index))}>×</button>
+        <button className="remove-button" type="button" aria-label={`Remove ${label(fieldKey)} ${index + 1}`} onClick={() => onChange(value.filter((_, itemIndex) => itemIndex !== index))}><Icon name="close" size={15} /></button>
       </div>)}
-      <button className="add-button" type="button" onClick={() => onChange([...value, clone(rootTemplate || '')])}>＋ Add {label(fieldKey).replace(/s$/, '')}</button>
+      <button className="add-button" type="button" onClick={() => onChange([...value, clone(rootTemplate || '')])}><Icon name="plus" size={14} /> Add {label(fieldKey).replace(/s$/, '')}</button>
     </div>;
   }
   if (value && typeof value === 'object') {
@@ -193,7 +196,7 @@ function Results({ job, busy, onDownload, onSave, onAssign, onCreateCandidate })
           }}>{saving ? 'Saving…' : 'Save changes'}</button>
         </> : <>
           <button className="text-button" type="button" onClick={() => { setDraft(clone(job.profile)); setEditing(true); setMessage(''); }}>Edit</button>
-          <button className="text-button" type="button" onClick={onDownload}>Export JSON ↓</button>
+          <button className="text-button" type="button" onClick={onDownload}>Export JSON <Icon name="download" size={14} /></button>
         </>}
       </div>
     </div>
@@ -210,8 +213,9 @@ function Results({ job, busy, onDownload, onSave, onAssign, onCreateCandidate })
   </>;
 }
 
-function ExtractionPage() {
-  const [view, setView] = useState('upload');
+function ExtractionPage({ mode }) {
+  const navigate = useNavigate();
+  const libraryMode = mode === 'library';
   const [file, setFile] = useState(null);
   const [text, setText] = useState('');
   const [job, setJob] = useState(null);
@@ -221,9 +225,19 @@ function ExtractionPage() {
   const [search, setSearch] = useState('');
   const [reviewOnly, setReviewOnly] = useState(false);
   const [deleting, setDeleting] = useState(null);
+  const [pendingDelete, setPendingDelete] = useState(null);
   const [connected, setConnected] = useState(false);
   const input = useRef();
+  const deleteDialog = useRef();
   const busy = sending || (job && !finished(job.status));
+
+  useEffect(() => {
+    setFile(null);
+    setText('');
+    setJob(null);
+    setReviewOnly(false);
+    setError('');
+  }, [libraryMode]);
 
   const loadJobs = useCallback(async () => {
     try {
@@ -266,6 +280,13 @@ function ExtractionPage() {
     return () => { clearTimeout(timer); controller.abort(); };
   }, [job]);
 
+  useEffect(() => {
+    const dialog = deleteDialog.current;
+    if (!dialog) return;
+    if (pendingDelete && !dialog.open) dialog.showModal();
+    if (!pendingDelete && dialog.open) dialog.close();
+  }, [pendingDelete]);
+
   function choose(selected) {
     if (!selected || busy) return;
     if (!/\.(pdf|txt|md)$/i.test(selected.name)) return setError('Choose a PDF, TXT or Markdown file.');
@@ -274,7 +295,6 @@ function ExtractionPage() {
     setJob(null);
     setError('');
     setReviewOnly(false);
-    setView('upload');
   }
 
   function openLibrary(onlyReviews = false) {
@@ -282,16 +302,11 @@ function ExtractionPage() {
     setText('');
     setJob(null);
     setReviewOnly(onlyReviews);
-    setView('files');
     loadJobs();
   }
 
   function newExtraction() {
-    setFile(null);
-    setText('');
-    setJob(null);
-    setError('');
-    setView('upload');
+    navigate('/extract');
   }
 
   function openJob(selected) {
@@ -299,7 +314,6 @@ function ExtractionPage() {
     setJob(selected);
     setError('');
     setReviewOnly(false);
-    setView('files');
   }
 
   async function extract() {
@@ -352,7 +366,7 @@ function ExtractionPage() {
   }
 
   async function deleteJob(selected) {
-    if (!window.confirm(`Delete “${selected.filename}” and its extracted data?`)) return;
+    setPendingDelete(null);
     setDeleting(selected.id);
     setError('');
     try {
@@ -393,69 +407,78 @@ function ExtractionPage() {
     </section>
   </div>;
 
+  const workflowStep = job?.candidate_id ? 3 : job?.profile ? 2 : file ? 1 : 0;
+
   return <CandidateShell>
-      <div className="extraction-commandbar">
-        <div className="workspace-tabs" role="tablist" aria-label="Extraction workspace">
-          <button role="tab" aria-selected={view === 'upload'} className={view === 'upload' ? 'active' : ''} onClick={newExtraction}>New extraction</button>
-          <button role="tab" aria-selected={view === 'files' && !reviewOnly} className={view === 'files' && !reviewOnly ? 'active' : ''} onClick={() => openLibrary(false)}>CV library <b>{jobs.length}</b></button>
-          <button role="tab" aria-selected={view === 'files' && reviewOnly} className={view === 'files' && reviewOnly ? 'active review' : 'review'} disabled={!reviewCount} onClick={() => openLibrary(true)}>Identity review <b>{reviewCount}</b></button>
-        </div>
-        <span className={`api-status ${connected ? 'online' : ''}`}><i />{connected ? 'API connected' : 'API unavailable'}</span>
-      </div>
-      {view === 'files' ? job ? <section className="library-detail">
-        <button className="back-link" type="button" onClick={() => openLibrary(false)}>← CV library</button>
-        <div className="page-heading"><h1>{job.filename}</h1><Status value={job.status} /></div>
+      <dialog ref={deleteDialog} className="confirm-dialog" onCancel={() => setPendingDelete(null)} onClick={event => { if (event.target === event.currentTarget) setPendingDelete(null); }}>
+        {pendingDelete && <><div className="confirm-dialog-content"><h2>Delete {pendingDelete.filename}?</h2><p>The original file and extracted information will be removed from the CV library. This action cannot be undone.</p></div><div className="confirm-dialog-actions"><button className="secondary" autoFocus onClick={() => setPendingDelete(null)}>Cancel</button><button className="danger" onClick={() => deleteJob(pendingDelete)}>Delete CV</button></div></>}
+      </dialog>
+      {libraryMode ? job ? <section className="library-detail">
+        <button className="back-link" type="button" onClick={() => openLibrary(false)}><Icon name="arrowLeft" size={15} /> CV library</button>
+        <div className="page-heading"><div><h1>{job.filename}</h1><p>Review the original document and the information stored from extraction.</p></div><Status value={job.status} /></div>
         {error && <div className="error" role="alert">{error}</div>}
         {documentWorkspace}
       </section> : <section className="files-page">
-        <div className="page-heading"><h1>CV library</h1><button onClick={newExtraction}>Upload CV</button></div>
+        <header className="page-header"><div><h1>CV library</h1><p>Search every stored CV, review extraction status, and open its candidate record.</p></div><div className="page-actions"><span className={`api-status ${connected ? 'online' : ''}`}><i />{connected ? 'API connected' : 'API unavailable'}</span><Link className="button" to="/extract"><Icon name="upload" />Import CV</Link></div></header>
         <div className="library-toolbar">
           <label className="search-box">
             <span>Search</span>
             <input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search by file name or status" />
           </label>
+          <div className="library-filter" role="group" aria-label="CV library filter">
+            <button className={!reviewOnly ? 'active' : ''} type="button" onClick={() => setReviewOnly(false)}>All CVs <b>{jobs.length}</b></button>
+            <button className={reviewOnly ? 'active' : ''} type="button" disabled={!reviewCount} onClick={() => setReviewOnly(true)}>Needs identity review <b>{reviewCount}</b></button>
+          </div>
           <span>{reviewOnly ? `${filteredJobs.length} awaiting identity review` : `${filteredJobs.length} of ${jobs.length} CVs`}</span>
         </div>
         {error && <div className="error" role="alert">{error}</div>}
         <div className="file-list">
-          <div className="file-list-head"><span>Name</span><span>Status</span><span>Duration</span><span>Actions</span></div>
+          <div className="file-list-head"><span>Name</span><span>Candidate</span><span>Status</span><span>Duration</span><span>Actions</span></div>
           {filteredJobs.map(item => <div className="file-row" key={item.id}>
             <span className="file-name"><strong>{item.filename}</strong>{item.candidate_match_status === 'needs_review' && <small>Identity review required</small>}</span>
+            <span className="file-candidate">{item.candidate_id ? <Link to={`/candidates/${item.candidate_id}`}>Open candidate</Link> : <small>Not assigned</small>}</span>
             <Status value={item.status} />
             <span className="duration">{duration(item.seconds)}</span>
             <span className="row-actions">
               <button className="text-button" onClick={() => openJob(item)}>Open</button>
-              <button className="delete-button" disabled={!finished(item.status) || deleting === item.id} onClick={() => deleteJob(item)}>{deleting === item.id ? 'Deleting…' : 'Delete'}</button>
+              <button className="delete-button" disabled={!finished(item.status) || deleting === item.id} onClick={() => setPendingDelete(item)}>{deleting === item.id ? 'Deleting…' : 'Delete'}</button>
             </span>
           </div>)}
-          {!jobs.length && <div className="library-empty"><span>□</span><h2>No files yet</h2><p>Your uploaded CVs and extraction results will appear here.</p><button onClick={newExtraction}>Upload your first CV</button></div>}
+          {!jobs.length && <div className="library-empty"><Icon name="document" size={32} /><h2>No files yet</h2><p>Your uploaded CVs and extraction results will appear here.</p><button onClick={newExtraction}>Upload your first CV</button></div>}
           {!!jobs.length && !filteredJobs.length && <div className="library-empty"><h2>{reviewOnly ? 'No identity reviews' : 'No matching CVs'}</h2><p>{reviewOnly ? 'Every CV is assigned to a candidate.' : 'Try another file name or status.'}</p></div>}
         </div>
       </section> : <>
-        <div className="page-heading"><h1>New extraction</h1>{job && <Status value={job.status} />}</div>
+        <header className="page-header import-header"><div><h1>Import CV</h1><p>Upload one document, extract its information, then confirm which candidate it belongs to.</p></div><div className="page-actions"><span className={`api-status ${connected ? 'online' : ''}`}><i />{connected ? 'API connected' : 'API unavailable'}</span><Link className="button secondary" to="/cvs">Open CV library</Link></div></header>
+        <ol className="import-steps" aria-label="CV import progress">
+          <li className={workflowStep >= 0 ? 'active' : ''}><span>1</span><div><strong>Choose CV</strong><small>PDF, TXT or Markdown</small></div></li>
+          <li className={workflowStep >= 1 ? 'active' : ''}><span>2</span><div><strong>Extract</strong><small>Read and structure the content</small></div></li>
+          <li className={workflowStep >= 2 ? 'active' : ''}><span>3</span><div><strong>Confirm candidate</strong><small>Assign or create a profile</small></div></li>
+        </ol>
 
         <section className="upload" onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); choose(event.dataTransfer.files[0]); }}>
-          <div className="upload-icon">↑</div>
+          <div className="upload-icon"><Icon name="upload" size={22} /></div>
           <div className="upload-copy"><strong>{file ? file.name : 'Drop a CV here'}</strong><span>{file ? `${(file.size / 1024).toFixed(0)} KB · Ready to extract` : 'PDF, TXT or Markdown · Up to 25 MB'}</span></div>
           <input ref={input} type="file" accept=".pdf,.txt,.md" hidden onChange={event => choose(event.target.files[0])} />
           <button className="secondary" disabled={!!busy} onClick={() => input.current.click()}>{file ? 'Change file' : 'Browse files'}</button>
-          <button disabled={!file || !!busy} onClick={extract}>{busy ? 'Processing…' : 'Extract information'} <span>→</span></button>
+          <button disabled={!file || !!busy} onClick={extract}>{busy ? 'Processing…' : 'Extract information'} {!busy && <Icon name="arrow" size={15} />}</button>
         </section>
 
         {error && <div className="error" role="alert">{error}</div>}
-        {documentWorkspace}
+        {(file || job) && documentWorkspace}
       </>}
   </CandidateShell>;
 }
 
 function App() {
   return <BrowserRouter><Routes>
-    <Route path="/" element={<CandidateListPage />} />
+    <Route path="/" element={<OverviewPage />} />
+    <Route path="/pipeline" element={<PipelinePage />} />
     <Route path="/candidates" element={<CandidateListPage />} />
     <Route path="/candidates/:candidateId" element={<CandidateDetailPage />} />
     <Route path="/jobs" element={<JobListPage />} />
     <Route path="/jobs/:jobId" element={<JobDetailPage />} />
-    <Route path="/extract" element={<ExtractionPage />} />
+    <Route path="/cvs" element={<ExtractionPage mode="library" />} />
+    <Route path="/extract" element={<ExtractionPage mode="import" />} />
   </Routes></BrowserRouter>;
 }
 

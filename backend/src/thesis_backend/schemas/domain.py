@@ -62,6 +62,8 @@ class CandidateSummary(DomainModel):
     created_at: datetime
     updated_at: datetime
     document_count: int = 0
+    application_count: int = 0
+    active_application_count: int = 0
     skills: list[str] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
 
@@ -231,10 +233,20 @@ class JobRequirementRead(JobRequirementCreate):
     updated_at: datetime
 
 
+class JobStageCount(DomainModel):
+    id: str
+    name: str
+    count: int
+
+
 class JobSummary(JobFields):
     id: str
     status: JobStatus
     requirement_count: int
+    application_count: int = 0
+    active_application_count: int = 0
+    hired_count: int = 0
+    stage_counts: list[JobStageCount] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
     archived_at: datetime | None

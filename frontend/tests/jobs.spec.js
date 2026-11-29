@@ -5,6 +5,7 @@ const job = {
   id: 'job-1', title: 'Backend Engineer', department: 'Engineering', description: '',
   location: 'Remote', employment_type: 'full_time', minimum_experience: 2,
   maximum_experience: 5, status: 'draft', requirement_count: 0,
+  application_count: 0, active_application_count: 0, hired_count: 0, stage_counts: [],
   requirements: [], archived_at: null, created_at: now, updated_at: now,
 };
 
@@ -48,14 +49,14 @@ test('job creation, editing, requirements and opening', async ({ page }) => {
   await expect(page.getByText('open', { exact: true })).toBeVisible();
 });
 
-test('Extraction navigation opens the extraction workspace from Jobs', async ({ page }) => {
+test('Import CV navigation opens the extraction workspace from Jobs', async ({ page }) => {
   await page.route('**/api/jobs?*', route => route.fulfill({ json: { items: [], page: 1, page_size: 25, total: 0 } }));
   await page.route('**/api/health', route => route.fulfill({ json: { status: 'ok' } }));
   await page.route('**/api/extractions', route => route.fulfill({ json: [] }));
 
   await page.goto('/jobs');
-  await page.getByRole('link', { name: 'Extraction' }).click();
+  await page.getByRole('link', { name: 'Import CV' }).click();
 
   await expect(page).toHaveURL(/\/extract$/);
-  await expect(page.getByRole('heading', { name: 'New extraction' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Import CV' })).toBeVisible();
 });

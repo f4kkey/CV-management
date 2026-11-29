@@ -5,6 +5,7 @@ const job = {
   id: 'job-1', title: 'Backend Engineer', department: 'Engineering', description: '',
   location: 'Remote', employment_type: 'full_time', minimum_experience: 2,
   maximum_experience: 5, status: 'open', requirement_count: 1,
+  application_count: 0, active_application_count: 0, hired_count: 0, stage_counts: [],
   requirements: [{ id: 'req-1', job_id: 'job-1', category: 'skill', label: 'Python', description: '', required: true, weight: 5, minimum_value: null, target_value: null, evidence_policy: 'profile', position: 0, normalized_weight: 1, created_at: now, updated_at: now }],
   archived_at: null, created_at: now, updated_at: now,
 };
@@ -28,6 +29,7 @@ const application = {
 test('recruiter moves, rejects and reopens an application from the job pipeline', async ({ page }) => {
   let applications = [];
   const history = [];
+  await page.route('**/api/jobs?*', route => route.fulfill({ json: { items: [job], page: 1, page_size: 100, total: 1 } }));
   await page.route('**/api/jobs/job-1', route => route.fulfill({ json: job }));
   await page.route('**/api/jobs/job-1/stages', route => route.fulfill({ json: stages.map(stage => ({ ...stage, application_count: applications.filter(item => item.status === 'active' && item.current_stage.id === stage.id).length })) }));
   await page.route('**/api/jobs/job-1/stages/*', async route => {
@@ -77,8 +79,7 @@ test('recruiter moves, rejects and reopens an application from the job pipeline'
   });
   await page.route('**/api/applications/application-1/history', route => route.fulfill({ json: history }));
 
-  await page.goto('/jobs/job-1');
-  await page.getByRole('tab', { name: 'Pipeline' }).click();
+  await page.goto('/pipeline?job=job-1');
   await page.getByRole('button', { name: 'Add candidate' }).click();
   await page.getByLabel('Find candidate').fill('Ada');
   await page.getByRole('button', { name: /Ada Lovelace/ }).click();

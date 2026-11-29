@@ -147,7 +147,11 @@ def list_jobs(
     items = db.scalars(
         select(Job)
         .where(*conditions)
-        .options(selectinload(Job.requirements))
+        .options(
+            selectinload(Job.requirements),
+            selectinload(Job.applications),
+            selectinload(Job.stages),
+        )
         .order_by(order, Job.id)
         .offset((page - 1) * page_size)
         .limit(page_size)
@@ -184,6 +188,11 @@ def job_payload(job: Job, *, detail: bool = False) -> dict[str, Any]:
         }
         for item in ordered
     ]
+    active_applications = [item for item in job.applications if item.status == "active"]
+    ordered_stages = sorted(
+        (stage for stage in job.stages if stage.active),
+        key=lambda item: (item.position, item.id),
+    )
     result = {
         "id": job.id,
         "title": job.title,
@@ -195,6 +204,17 @@ def job_payload(job: Job, *, detail: bool = False) -> dict[str, Any]:
         "maximum_experience": job.maximum_experience,
         "status": job.status,
         "requirement_count": len(ordered),
+        "application_count": len(job.applications),
+        "active_application_count": len(active_applications),
+        "hired_count": sum(item.status == "hired" for item in job.applications),
+        "stage_counts": [
+            {
+                "id": stage.id,
+                "name": stage.name,
+                "count": sum(item.current_stage_id == stage.id for item in active_applications),
+            }
+            for stage in ordered_stages
+        ],
         "created_at": job.created_at,
         "updated_at": job.updated_at,
         "archived_at": job.archived_at,

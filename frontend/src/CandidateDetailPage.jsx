@@ -4,6 +4,7 @@ import { api, jsonOptions } from './api';
 import CandidateShell from './CandidateShell';
 import PdfPreview from './PdfPreview';
 import ProfileEditor from './ProfileEditor';
+import Icon from './Icon';
 
 const hidden = new Set(['schema_version', 'evidence', 'normalized_name', 'extraction_warnings']);
 const label = value => value.replaceAll('_', ' ').replace(/^./, char => char.toUpperCase());
@@ -32,12 +33,14 @@ export default function CandidateDetailPage() {
   const [draft, setDraft] = useState(null);
   const [selectedDocument, setSelectedDocument] = useState(null);
   const [applications, setApplications] = useState([]);
-  const [tab, setTab] = useState(searchParams.get('tab') === 'cvs' ? 'cvs' : 'profile');
+  const requestedTab = searchParams.get('tab');
+  const [tab, setTab] = useState(['profile', 'applications', 'cvs'].includes(requestedTab) ? requestedTab : 'profile');
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [note, setNote] = useState('');
+  const [editingNote, setEditingNote] = useState(null);
   const [tag, setTag] = useState('');
   const [error, setError] = useState('');
   const uploadInput = useRef();
@@ -51,6 +54,12 @@ export default function CandidateDetailPage() {
   }).catch(problem => { setError(problem.message); return null; });
   const loadApplications = () => api(`/candidates/${candidateId}/applications`).then(value => setApplications(value.items)).catch(problem => setError(problem.message));
   useEffect(() => { load(); loadApplications(); }, [candidateId]);
+  function selectTab(value) {
+    setTab(value);
+    const next = { tab: value };
+    if (value === 'cvs' && selectedDocument?.id) next.document = selectedDocument.id;
+    navigate({ search: new URLSearchParams(next).toString() }, { replace: true });
+  }
   useEffect(() => {
     const dialog = deleteDialog.current;
     if (!dialog) return;
@@ -94,6 +103,16 @@ export default function CandidateDetailPage() {
     if (note.trim() && await mutate(`/candidates/${candidateId}/notes`, jsonOptions('POST', { body: note }))) setNote('');
   }
 
+  async function saveNote(event) {
+    event.preventDefault();
+    if (!editingNote?.body.trim()) return;
+    const result = await mutate(
+      `/candidates/${candidateId}/notes/${editingNote.id}`,
+      jsonOptions('PATCH', { body: editingNote.body }),
+    );
+    if (result) setEditingNote(null);
+  }
+
   async function deleteCandidate() {
     setConfirmingDelete(false);
     setDeleting(true);
@@ -109,7 +128,7 @@ export default function CandidateDetailPage() {
 
   if (!candidate) return <CandidateShell><div className="loading-line">{error || 'Loading candidate…'}</div></CandidateShell>;
   return <CandidateShell>
-    <Link className="back-link" to="/candidates">← Candidates</Link>
+    <Link className="back-link" to="/candidates"><Icon name="arrowLeft" size={15} /> Candidates</Link>
     <div className="candidate-title">
       <div className="avatar large">{(candidate.full_name || '?')[0]}</div>
       <div><h1>{candidate.full_name || 'Unnamed candidate'}</h1><p>{candidate.current_position || 'Position not provided'}{candidate.location ? ` · ${candidate.location}` : ''}</p></div>
@@ -118,9 +137,17 @@ export default function CandidateDetailPage() {
         <button className="delete-candidate" disabled={deleting} onClick={() => setConfirmingDelete(true)}>{deleting ? 'Deleting…' : 'Delete candidate'}</button>
       </div>
     </div>
+    <div className="candidate-contact-summary" aria-label="Candidate summary">
+      <span><small>Email</small>{candidate.primary_email ? <a href={`mailto:${candidate.primary_email}`}>{candidate.primary_email}</a> : <strong>Not provided</strong>}</span>
+      <span><small>Phone</small>{candidate.primary_phone ? <a href={`tel:${candidate.primary_phone}`}>{candidate.primary_phone}</a> : <strong>Not provided</strong>}</span>
+      <span><small>Location</small><strong>{candidate.location || 'Not provided'}</strong></span>
+      <span><small>Applications</small><strong>{applications.length}</strong></span>
+      <span><small>CV documents</small><strong>{candidate.documents.length}</strong></span>
+    </div>
     <div className="candidate-tabs" role="tablist" aria-label="Candidate details">
-      <button role="tab" aria-selected={tab === 'profile'} className={tab === 'profile' ? 'active' : ''} onClick={() => setTab('profile')}>Profile</button>
-      <button role="tab" aria-selected={tab === 'cvs'} className={tab === 'cvs' ? 'active' : ''} onClick={() => setTab('cvs')}>CVs <b>{candidate.documents.length}</b></button>
+      <button role="tab" aria-selected={tab === 'profile'} className={tab === 'profile' ? 'active' : ''} onClick={() => selectTab('profile')}>Profile</button>
+      <button role="tab" aria-selected={tab === 'applications'} className={tab === 'applications' ? 'active' : ''} onClick={() => selectTab('applications')}>Applications <b>{applications.length}</b></button>
+      <button role="tab" aria-selected={tab === 'cvs'} className={tab === 'cvs' ? 'active' : ''} onClick={() => selectTab('cvs')}>CVs <b>{candidate.documents.length}</b></button>
     </div>
     {error && <div className="error" role="alert">{error}{error.includes('changed after you opened') && <button className="secondary" onClick={() => { setError(''); load(); }}>Reload</button>}</div>}
     <dialog ref={deleteDialog} className="confirm-dialog" aria-labelledby="delete-candidate-title" aria-describedby="delete-candidate-description" onCancel={() => setConfirmingDelete(false)} onClick={event => { if (event.target === event.currentTarget) setConfirmingDelete(false); }}>
@@ -135,16 +162,29 @@ export default function CandidateDetailPage() {
       </div>
     </dialog>
 
-    {tab === 'profile' ? <div className="candidate-layout">
+    {tab === 'profile' && <div className="candidate-layout">
       <div>
         <section className="detail-card"><div className="card-heading"><h2>Profile</h2></div>{editing ? <ProfileEditor profile={draft} onChange={setDraft} onSave={saveProfile} saving={saving} onCancel={() => { setDraft(structuredClone(candidate.profile)); setEditing(false); }} /> : <div className="profile-view"><Fields value={candidate.profile} /></div>}</section>
-        <section className="detail-card"><div className="card-heading"><h2>Applications</h2><span>{applications.length}</span></div><div className="candidate-applications">{applications.map(application => <Link to={`/jobs/${application.job.id}`} key={application.id}><span><strong>{application.job.title}</strong><small>{application.cv_document?.filename || 'CV unavailable'}</small></span><span><strong>{application.current_stage.name}</strong><small>{application.status}</small></span><small>{new Date(application.stage_changed_at).toLocaleDateString()}</small></Link>)}{!applications.length && <p className="missing">No applications.</p>}</div></section>
       </div>
       <aside className="candidate-side">
-        <section className="detail-card"><div className="card-heading"><h2>Tags</h2></div><div className="tag-stack editable">{candidate.tags.map(item => <button title="Remove tag" key={item.id} onClick={() => mutate(`/candidates/${candidateId}/tags/${item.id}`, { method: 'DELETE' })}>{item.name} ×</button>)}</div><form className="inline-form" onSubmit={addTag}><input aria-label="New tag" value={tag} onChange={event => setTag(event.target.value)} placeholder="Add tag" /><button>Add</button></form></section>
-        <section className="detail-card"><div className="card-heading"><h2>Notes</h2></div><form onSubmit={addNote}><textarea className="note-input" value={note} onChange={event => setNote(event.target.value)} placeholder="Add note" /><button>Add</button></form><div className="notes">{candidate.notes.map(item => <article key={item.id}><p>{item.body}</p><small>{new Date(item.created_at).toLocaleString()}</small><button className="danger-text" onClick={() => mutate(`/candidates/${candidateId}/notes/${item.id}`, { method: 'DELETE' })}>Delete</button><button className="text-button note-edit" onClick={() => { const body = window.prompt('Edit note', item.body); if (body !== null) mutate(`/candidates/${candidateId}/notes/${item.id}`, jsonOptions('PATCH', { body })); }}>Edit</button></article>)}</div></section>
+        <section className="detail-card"><div className="card-heading"><h2>Tags</h2></div><div className="tag-stack editable">{candidate.tags.map(item => <button title={`Remove ${item.name}`} key={item.id} onClick={() => mutate(`/candidates/${candidateId}/tags/${item.id}`, { method: 'DELETE' })}>{item.name}<Icon name="close" size={12} /></button>)}</div><form className="inline-form" onSubmit={addTag}><input aria-label="New tag" value={tag} onChange={event => setTag(event.target.value)} placeholder="Add tag" /><button>Add</button></form></section>
+        <section className="detail-card"><div className="card-heading"><h2>Notes</h2></div><form onSubmit={addNote}><textarea className="note-input" value={note} onChange={event => setNote(event.target.value)} placeholder="Add note" /><button>Add note</button></form><div className="notes">{candidate.notes.map(item => <article key={item.id}>{editingNote?.id === item.id ? <form className="note-editor" onSubmit={saveNote}><textarea autoFocus value={editingNote.body} onChange={event => setEditingNote({ ...editingNote, body: event.target.value })} /><div><button className="secondary" type="button" onClick={() => setEditingNote(null)}>Cancel</button><button disabled={!editingNote.body.trim()}>Save</button></div></form> : <><p>{item.body}</p><small>{new Date(item.created_at).toLocaleString()}</small><button className="text-button note-edit" onClick={() => setEditingNote({ id: item.id, body: item.body })}>Edit</button><button className="danger-text" onClick={() => mutate(`/candidates/${candidateId}/notes/${item.id}`, { method: 'DELETE' })}>Delete</button></>}</article>)}</div></section>
       </aside>
-    </div> : <section className="detail-card candidate-cvs">
+    </div>}
+    {tab === 'applications' && <section className="detail-card candidate-applications-panel">
+      <div className="card-heading"><div><h2>Job applications</h2><p>Hiring progress is tracked separately for each job and selected CV.</p></div><span>{applications.length}</span></div>
+      <div className="candidate-application-list">
+        {applications.map(application => <Link to={`/pipeline?job=${application.job.id}`} key={application.id}>
+          <span className="application-job"><strong>{application.job.title}</strong><small>{application.cv_document?.filename || 'CV unavailable'} · {application.source || 'Source not set'}</small></span>
+          <span><small>Current stage</small><strong>{application.current_stage.name}</strong></span>
+          <span><small>Status</small><strong className={`application-status ${application.status}`}>{application.status}</strong></span>
+          <span><small>Applied</small><strong>{new Date(application.applied_at).toLocaleDateString()}</strong></span>
+          <span><small>Last movement</small><strong>{new Date(application.stage_changed_at).toLocaleDateString()}</strong></span>
+        </Link>)}
+        {!applications.length && <div className="page-empty"><h2>No job applications</h2><p>Add this candidate from the pipeline of an open job.</p><Link className="button" to="/jobs">Browse jobs</Link></div>}
+      </div>
+    </section>}
+    {tab === 'cvs' && <section className="detail-card candidate-cvs">
       <div className="card-heading"><h2>CVs</h2><button onClick={() => uploadInput.current.click()}>Add CV</button><input ref={uploadInput} hidden type="file" accept=".pdf,.txt,.md" onChange={event => uploadDocument(event.target.files[0])} /></div>
       <div className="document-list">{candidate.documents.map(document => <button className={selectedDocument?.id === document.id ? 'selected' : ''} key={document.id} onClick={() => setSelectedDocument(document)}><span><strong>{document.filename}</strong><small>{document.extraction_status || 'Stored'} · {document.extraction_seconds ? `${document.extraction_seconds}s` : '-'}</small></span><i>{document.candidate_match_status.replace('_', ' ')}</i></button>)}{!candidate.documents.length && <p className="missing">No CVs.</p>}</div>
       {selectedDocument && <div className="candidate-document-preview">{selectedDocument.content_type === 'application/pdf' ? <PdfPreview source={selectedDocument.source_url} /> : <iframe title={selectedDocument.filename} src={selectedDocument.source_url} />}</div>}
