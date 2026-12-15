@@ -245,6 +245,31 @@ def _native_page_lines(page: Any, page_number: int) -> list[SourceLine]:
     return _ordered_source_lines(candidates, page_number, "native:pymupdf", page.rect.width)
 
 
+def native_pdf_text(document: Any) -> tuple[str | None, str]:
+    """Use text only when every page has usable native text and no large raster region."""
+    import pymupdf
+
+    pages = []
+    for number, page in enumerate(document, 1):
+        # A text header over a scanned body must retain the image content.
+        # Small portraits and logos can coexist with a native-text CV.
+        bounds = page.rect
+        image_area = sum(
+            (pymupdf.Rect(image["bbox"]) & bounds).get_area()
+            for image in page.get_image_info()
+        )
+        if image_area >= bounds.get_area() * 0.20:
+            return None, f"page_{number}_substantial_image"
+        lines = _native_page_lines(page, number)
+        text = "\n".join(line.text for line in lines)
+        if not has_usable_text(text, minimum_characters=50):
+            return None, f"page_{number}_insufficient_text"
+        pages.append(f"--- Page {number} ---\n{text}")
+    if not pages:
+        return None, "no_pages"
+    return "\n\n".join(pages), "all_pages_native"
+
+
 @lru_cache(maxsize=1)
 def _load_ocr_engine():
     from rapidocr import RapidOCR
