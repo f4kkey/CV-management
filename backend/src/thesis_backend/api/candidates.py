@@ -1,14 +1,13 @@
 from typing import Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
-from fastapi.responses import StreamingResponse
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from thesis_backend.api.extractions import queue_upload
+from thesis_backend.api.originals import stream_original
 from thesis_backend.database.session import get_db
-from thesis_backend.models import CandidateNote, CandidateTag, CVDocument
+from thesis_backend.models import CandidateNote, CVDocument
 from thesis_backend.schemas.domain import (
     CandidateCreate,
     CandidateDetail,
@@ -18,20 +17,17 @@ from thesis_backend.schemas.domain import (
     CandidatePage,
     CandidateProfileRevisionRead,
     CandidateProfileUpdate,
-    CandidateTagCreate,
-    CandidateTagRead,
     DocumentAssignment,
 )
 from thesis_backend.services import candidates as candidate_service
-from thesis_backend.services import object_storage
 
 
 router = APIRouter(prefix="/candidates", tags=["candidates"])
 document_router = APIRouter(prefix="/documents", tags=["documents"])
 
 
-def require_candidate(db: Session, candidate_id: str):
-    candidate = candidate_service.get_candidate(db, candidate_id)
+def require_candidate(db: Session, candidate_id: str, *, edit: bool = False):
+    candidate = candidate_service.get_candidate(db, candidate_id, lock=edit)
     if candidate is None:
         raise HTTPException(404, "Candidate not found.")
     return candidate
@@ -79,7 +75,6 @@ def detail_data(candidate) -> dict:
         "archived_at": candidate.archived_at,
         "documents": [document_data(item) for item in candidate.documents],
         "notes": sorted(candidate.notes, key=lambda item: item.created_at, reverse=True),
-        "tags": sorted(candidate.tags, key=lambda item: item.normalized_name),
     }
 
 
@@ -88,7 +83,6 @@ def list_candidates(
     q: str | None = None,
     skill: str | None = None,
     location: str | None = None,
-    tag: str | None = None,
     archived: bool = False,
     sort: Literal["updated_at", "created_at", "full_name", "current_position"] = "updated_at",
     direction: Literal["asc", "desc"] = "desc",
@@ -101,7 +95,6 @@ def list_candidates(
         q=q,
         skill=skill,
         location=location,
-        tag=tag,
         archived=archived,
         sort=sort,
         direction=direction,
@@ -130,7 +123,7 @@ def get_candidate(candidate_id: str, db: Session = Depends(get_db)):
 
 @router.delete("/{candidate_id}", status_code=204)
 def delete_candidate(candidate_id: str, db: Session = Depends(get_db)):
-    candidate = require_candidate(db, candidate_id)
+    candidate = require_candidate(db, candidate_id, edit=True)
     try:
         candidate_service.delete_candidate(db, candidate)
         db.commit()
@@ -170,7 +163,7 @@ def update_candidate_profile(
 
 @router.post("/{candidate_id}/archive", response_model=CandidateDetail)
 def archive_candidate(candidate_id: str, db: Session = Depends(get_db)):
-    candidate = require_candidate(db, candidate_id)
+    candidate = require_candidate(db, candidate_id, edit=True)
     candidate_service.archive_candidate(db, candidate)
     db.commit()
     return detail_data(require_candidate(db, candidate_id))
@@ -178,7 +171,7 @@ def archive_candidate(candidate_id: str, db: Session = Depends(get_db)):
 
 @router.post("/{candidate_id}/restore", response_model=CandidateDetail)
 def restore_candidate(candidate_id: str, db: Session = Depends(get_db)):
-    candidate = require_candidate(db, candidate_id)
+    candidate = require_candidate(db, candidate_id, edit=True)
     candidate_service.restore_candidate(db, candidate)
     db.commit()
     return detail_data(require_candidate(db, candidate_id))
@@ -209,7 +202,7 @@ def create_note(
     db: Session = Depends(get_db),
 ):
     try:
-        note = candidate_service.add_note(db, require_candidate(db, candidate_id), payload.body)
+        note = candidate_service.add_note(db, require_candidate(db, candidate_id, edit=True), payload.body)
     except ValueError as error:
         raise HTTPException(422, str(error))
     db.commit()
@@ -224,7 +217,7 @@ def update_note(
     payload: CandidateNoteCreate,
     db: Session = Depends(get_db),
 ):
-    require_candidate(db, candidate_id)
+    require_candidate(db, candidate_id, edit=True)
     note = db.scalar(
         select(CandidateNote).where(
             CandidateNote.id == note_id,
@@ -236,6 +229,7 @@ def update_note(
     note.body = candidate_service.normalize_spaces(payload.body)
     if not note.body:
         raise HTTPException(422, "A note cannot be empty.")
+    note.updated_by_id = db.info.get("actor_id")
     db.commit()
     db.refresh(note)
     return note
@@ -243,6 +237,7 @@ def update_note(
 
 @router.delete("/{candidate_id}/notes/{note_id}", status_code=204)
 def delete_note(candidate_id: str, note_id: str, db: Session = Depends(get_db)):
+    require_candidate(db, candidate_id, edit=True)
     note = db.scalar(
         select(CandidateNote).where(
             CandidateNote.id == note_id,
@@ -252,47 +247,6 @@ def delete_note(candidate_id: str, note_id: str, db: Session = Depends(get_db)):
     if note is None:
         raise HTTPException(404, "Note not found.")
     db.delete(note)
-    db.commit()
-
-
-@router.get("/{candidate_id}/tags", response_model=list[CandidateTagRead])
-def list_tags(candidate_id: str, db: Session = Depends(get_db)):
-    return sorted(
-        require_candidate(db, candidate_id).tags,
-        key=lambda item: item.normalized_name,
-    )
-
-
-@router.post("/{candidate_id}/tags", response_model=CandidateTagRead, status_code=201)
-def create_tag(
-    candidate_id: str,
-    payload: CandidateTagCreate,
-    db: Session = Depends(get_db),
-):
-    try:
-        tag = candidate_service.add_tag(db, require_candidate(db, candidate_id), payload.name)
-        db.commit()
-        db.refresh(tag)
-        return tag
-    except ValueError as error:
-        db.rollback()
-        raise HTTPException(422, str(error))
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(409, "This candidate already has that tag.")
-
-
-@router.delete("/{candidate_id}/tags/{tag_id}", status_code=204)
-def delete_tag(candidate_id: str, tag_id: str, db: Session = Depends(get_db)):
-    tag = db.scalar(
-        select(CandidateTag).where(
-            CandidateTag.id == tag_id,
-            CandidateTag.candidate_id == candidate_id,
-        )
-    )
-    if tag is None:
-        raise HTTPException(404, "Tag not found.")
-    db.delete(tag)
     db.commit()
 
 
@@ -323,8 +277,8 @@ def adopt_document(
     document_id: str,
     db: Session = Depends(get_db),
 ):
-    candidate = require_candidate(db, candidate_id)
-    document = db.get(CVDocument, document_id)
+    candidate = require_candidate(db, candidate_id, edit=True)
+    document = db.scalar(select(CVDocument).where(CVDocument.id == document_id).with_for_update())
     if document is None:
         raise HTTPException(404, "Document not found.")
     try:
@@ -341,25 +295,7 @@ def original_document(document_id: str, db: Session = Depends(get_db)):
     document = db.get(CVDocument, document_id)
     if document is None:
         raise HTTPException(404, "Document not found.")
-    response = object_storage.get_file(document.object_key)
-
-    def stream():
-        try:
-            while chunk := response.read(1024 * 1024):
-                yield chunk
-        finally:
-            response.close()
-            response.release_conn()
-
-    return StreamingResponse(
-        stream(),
-        media_type=document.content_type,
-        headers={
-            "Content-Disposition": f'inline; filename="{document.filename}"',
-            "X-Content-Type-Options": "nosniff",
-            "Cache-Control": "no-store",
-        },
-    )
+    return stream_original(document.object_key, document.filename, document.content_type)
 
 
 @document_router.post("/{document_id}/assign", response_model=CandidateDetail)
@@ -368,8 +304,10 @@ def assign_document(
     payload: DocumentAssignment,
     db: Session = Depends(get_db),
 ):
-    candidate = require_candidate(db, payload.candidate_id)
-    document = db.get(CVDocument, document_id)
+    candidate = require_candidate(db, payload.candidate_id, edit=True)
+    if candidate.archived_at is not None:
+        raise HTTPException(409, "Restore this candidate before assigning a CV.")
+    document = db.scalar(select(CVDocument).where(CVDocument.id == document_id).with_for_update())
     if document is None:
         raise HTTPException(404, "Document not found.")
     if document.candidate_id not in {None, candidate.id}:
@@ -383,7 +321,7 @@ def assign_document(
 
 @document_router.post("/{document_id}/confirm-new-candidate", response_model=CandidateDetail)
 def confirm_new_candidate(document_id: str, db: Session = Depends(get_db)):
-    document = db.get(CVDocument, document_id)
+    document = db.scalar(select(CVDocument).where(CVDocument.id == document_id).with_for_update())
     if document is None:
         raise HTTPException(404, "Document not found.")
     if document.candidate_id is not None:

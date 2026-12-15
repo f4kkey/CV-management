@@ -40,7 +40,6 @@ def test_fresh_migration_creates_domain_schema(database_path):
         "ranking_results",
         "candidate_profile_revisions",
         "candidate_notes",
-        "candidate_tags",
         "application_stage_history",
         "job_stages",
         "disposition_reasons",
@@ -56,6 +55,14 @@ def test_fresh_migration_creates_domain_schema(database_path):
         "disposition_reason_id",
     } <= application_columns
     assert "stage" not in application_columns
+    assert "superseded_by_application_id" not in application_columns
+    assert "candidate_tags" not in inspect(engine).get_table_names()
+    assert not {"merged_into_id", "merged_at", "merged_by_id"} & {
+        item["name"] for item in inspect(engine).get_columns("candidates")
+    }
+    assert {"candidate_id", "job_id"} in [
+        set(item["column_names"]) for item in inspect(engine).get_unique_constraints("applications")
+    ]
     job_indexes = {item["name"] for item in inspect(engine).get_indexes("jobs")}
     assert {"ix_jobs_title", "ix_jobs_department", "ix_jobs_location"} <= job_indexes
     requirement_checks = {
@@ -157,6 +164,14 @@ def test_pipeline_migration_preserves_applications_and_history(database_path):
     ]
     assert history_count == 4
     assert stage_count == 5
+    with engine.connect() as connection:
+        assert connection.scalar(text(
+            "SELECT COUNT(*) FROM application_stage_history "
+            "WHERE from_cv_document_id IS NULL AND to_cv_document_id IS NULL"
+        )) == history_count
+        assert connection.scalar(text(
+            "SELECT COUNT(*) FROM applications WHERE cv_document_id IS NULL"
+        )) == len(applications)
     engine.dispose()
 
     command.downgrade(config, "0004_application_management")

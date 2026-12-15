@@ -11,13 +11,11 @@ if TYPE_CHECKING:
     from thesis_backend.models.application import Application
     from thesis_backend.models.candidate_note import CandidateNote
     from thesis_backend.models.candidate_profile_revision import CandidateProfileRevision
-    from thesis_backend.models.candidate_tag import CandidateTag
     from thesis_backend.models.cv_document import CVDocument
 
 
 class Candidate(TimestampMixin, Base):
     __tablename__ = "candidates"
-
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
     full_name: Mapped[str | None] = mapped_column(String(255))
     primary_email: Mapped[str | None] = mapped_column(String(320), index=True)
@@ -41,8 +39,3 @@ class Candidate(TimestampMixin, Base):
         back_populates="candidate",
         cascade="all, delete-orphan",
     )
-    tags: Mapped[list["CandidateTag"]] = relationship(
-        back_populates="candidate",
-        cascade="all, delete-orphan",
-    )
-

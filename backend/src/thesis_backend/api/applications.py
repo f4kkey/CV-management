@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from thesis_backend.database.session import get_db
 from thesis_backend.models import Candidate, Job
 from thesis_backend.schemas.domain import (
+    ApplicationBulkStageChange,
     ApplicationCreate,
     ApplicationHire,
     ApplicationOutcome,
@@ -28,9 +29,9 @@ candidate_router = APIRouter(prefix="/candidates", tags=["applications"])
 reason_router = APIRouter(prefix="/disposition-reasons", tags=["applications"])
 
 
-def require_application(db: Session, application_id: str):
+def require_application(db: Session, application_id: str, *, lock: bool = False):
     try:
-        return application_service.require_application(db, application_id)
+        return application_service.require_application(db, application_id, lock=lock)
     except application_service.ApplicationNotFoundError:
         raise HTTPException(404, "Application not found.")
 
@@ -40,15 +41,28 @@ def commit_or_error(db: Session, action):
         result = action()
         db.commit()
         return result
+    except application_service.DuplicateApplicationError as error:
+        db.rollback()
+        raise HTTPException(409, detail={
+            "code": "duplicate_application",
+            "application_id": error.application_id,
+            "message": str(error),
+        }) from error
+    except application_service.ApplicationCvConflictError as error:
+        db.rollback()
+        raise HTTPException(409, detail={"code": "cv_changed", "message": str(error)}) from error
     except application_service.ApplicationConflictError as error:
         db.rollback()
         raise HTTPException(409, str(error))
+    except application_service.ApplicationStorageError as error:
+        db.rollback()
+        raise HTTPException(503, str(error)) from error
     except ValueError as error:
         db.rollback()
         raise HTTPException(404, str(error))
     except IntegrityError:
         db.rollback()
-        raise HTTPException(409, "This candidate already has an application for this job.")
+        raise
 
 
 def page_payload(items, total: int, page: int, page_size: int):
@@ -121,11 +135,40 @@ def list_all_applications(
     )
 
 
+@job_router.post("/{job_id}/applications/bulk-stage", response_model=dict[str, int])
+def bulk_change_stage(
+    job_id: str, payload: ApplicationBulkStageChange, db: Session = Depends(get_db),
+):
+    try:
+        return commit_or_error(
+            db,
+            lambda: application_service.bulk_change_stage(
+                db, job_id, payload.application_ids, payload.stage_id,
+                payload.expected_stage_ids, payload.note,
+            ),
+        )
+    except application_service.ApplicationNotFoundError as error:
+        db.rollback()
+        raise HTTPException(404, "A selected application no longer exists.") from error
+
+
 @router.post("", response_model=ApplicationRead, status_code=201)
 def create_application(payload: ApplicationCreate, db: Session = Depends(get_db)):
-    application = commit_or_error(
-        db, lambda: application_service.create_application(db, payload)
-    )
+    try:
+        application = commit_or_error(
+            db, lambda: application_service.create_application(db, payload)
+        )
+    except IntegrityError as error:
+        existing = application_service.existing_application_id(
+            db, payload.candidate_id, payload.job_id
+        )
+        if existing is None:
+            raise
+        raise HTTPException(409, detail={
+            "code": "duplicate_application",
+            "application_id": existing,
+            "message": "This candidate already has an application for this job.",
+        }) from error
     return application_service.application_payload(
         require_application(db, application.id)
     )
@@ -142,7 +185,7 @@ def update_application(
     payload: ApplicationUpdate,
     db: Session = Depends(get_db),
 ):
-    application = require_application(db, application_id)
+    application = require_application(db, application_id, lock=True)
     commit_or_error(
         db,
         lambda: application_service.update_application(db, application, payload),
@@ -156,7 +199,7 @@ def change_stage(
     payload: ApplicationStageChange,
     db: Session = Depends(get_db),
 ):
-    application = require_application(db, application_id)
+    application = require_application(db, application_id, lock=True)
     commit_or_error(
         db,
         lambda: application_service.change_stage(
@@ -173,7 +216,7 @@ def complete(
     note: str | None,
     db: Session,
 ):
-    application = require_application(db, application_id)
+    application = require_application(db, application_id, lock=True)
     commit_or_error(
         db,
         lambda: application_service.complete_application(
@@ -216,7 +259,7 @@ def reopen_application(
     payload: ApplicationReopen,
     db: Session = Depends(get_db),
 ):
-    application = require_application(db, application_id)
+    application = require_application(db, application_id, lock=True)
     commit_or_error(
         db,
         lambda: application_service.reopen_application(

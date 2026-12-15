@@ -3,6 +3,8 @@ from typing import Any
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
+from minio.error import MinioException
+from urllib3.exceptions import HTTPError
 
 from thesis_backend.models import (
     Application,
@@ -14,6 +16,8 @@ from thesis_backend.models import (
     JobStage,
 )
 from thesis_backend.schemas.domain import ApplicationCreate, ApplicationUpdate
+from thesis_backend.services import object_storage
+from thesis_backend.services.extraction import ACTIVE_STATUSES
 
 
 TERMINAL_STATUSES = {"hired", "rejected", "withdrawn"}
@@ -27,6 +31,20 @@ class ApplicationConflictError(RuntimeError):
     pass
 
 
+class ApplicationCvConflictError(ApplicationConflictError):
+    pass
+
+
+class ApplicationStorageError(RuntimeError):
+    pass
+
+
+class DuplicateApplicationError(ApplicationConflictError):
+    def __init__(self, application_id: str):
+        super().__init__("This candidate already has an application for this job.")
+        self.application_id = application_id
+
+
 def query_options():
     return (
         selectinload(Application.candidate),
@@ -38,23 +56,30 @@ def query_options():
     )
 
 
-def get_application(db: Session, application_id: str) -> Application | None:
-    return db.scalar(
+def get_application(
+    db: Session, application_id: str, *, lock: bool = False
+) -> Application | None:
+    statement = (
         select(Application)
         .where(Application.id == application_id)
         .options(*query_options())
     )
+    if lock:
+        statement = statement.with_for_update(of=Application)
+    return db.scalar(statement)
 
 
-def require_application(db: Session, application_id: str) -> Application:
-    application = get_application(db, application_id)
+def require_application(
+    db: Session, application_id: str, *, lock: bool = False
+) -> Application:
+    application = get_application(db, application_id, lock=lock)
     if application is None:
         raise ApplicationNotFoundError(application_id)
     return application
 
 
 def require_candidate(db: Session, candidate_id: str) -> Candidate:
-    candidate = db.get(Candidate, candidate_id)
+    candidate = db.scalar(select(Candidate).where(Candidate.id == candidate_id).with_for_update())
     if candidate is None:
         raise ValueError("Candidate not found.")
     if candidate.archived_at is not None:
@@ -92,6 +117,18 @@ def require_candidate_document(
     if document.candidate_id != candidate_id:
         raise ApplicationConflictError("The selected CV does not belong to this candidate.")
     return document
+
+
+def require_available_cv(document: CVDocument) -> None:
+    latest = max(document.extraction_jobs, key=lambda job: job.created_at, default=None)
+    if latest is not None and latest.status in ACTIVE_STATUSES:
+        raise ApplicationConflictError("The selected CV is still being processed.")
+    try:
+        exists = object_storage.file_exists(document.object_key)
+    except (MinioException, HTTPError) as error:
+        raise ApplicationStorageError("Could not verify the original CV. Try again.") from error
+    if not exists:
+        raise ApplicationConflictError("The original file for this CV is missing.")
 
 
 def require_stage(
@@ -136,7 +173,10 @@ def add_history(
     note: str | None,
     changed_at: datetime,
     reason: DispositionReason | None = None,
+    from_cv: CVDocument | None = None,
+    to_cv: CVDocument | None = None,
 ) -> None:
+    actor_id = db.info.get("actor_id")
     db.add(
         ApplicationStageHistory(
             application=application,
@@ -149,8 +189,14 @@ def add_history(
             to_status=to_status,
             disposition_reason_id=reason.id if reason else None,
             disposition_reason_name=reason.name if reason else None,
+            from_cv_document_id=from_cv.id if from_cv else None,
+            from_cv_filename=from_cv.filename if from_cv else None,
+            to_cv_document_id=to_cv.id if to_cv else None,
+            to_cv_filename=to_cv.filename if to_cv else None,
             note=clean_note(note),
             changed_at=changed_at,
+            actor_id=actor_id,
+            actor_kind="user" if actor_id else "system",
         )
     )
 
@@ -168,20 +214,22 @@ def initial_stage(db: Session, job_id: str) -> JobStage:
     return stage
 
 
+def existing_application_id(db: Session, candidate_id: str, job_id: str) -> str | None:
+    return db.scalar(
+        select(Application.id).where(
+            Application.candidate_id == candidate_id,
+            Application.job_id == job_id,
+        )
+    )
+
+
 def create_application(db: Session, payload: ApplicationCreate) -> Application:
+    duplicate = existing_application_id(db, payload.candidate_id, payload.job_id)
+    if duplicate:
+        raise DuplicateApplicationError(duplicate)
     candidate = require_candidate(db, payload.candidate_id)
     job = require_open_job(db, payload.job_id)
     document = require_candidate_document(db, candidate.id, payload.cv_document_id)
-    duplicate = db.scalar(
-        select(Application.id).where(
-            Application.candidate_id == candidate.id,
-            Application.job_id == job.id,
-        )
-    )
-    if duplicate:
-        raise ApplicationConflictError(
-            "This candidate already has an application for this job."
-        )
     stage = initial_stage(db, job.id)
     now = datetime.now(timezone.utc)
     application = Application(
@@ -218,15 +266,73 @@ def update_application(
 ) -> Application:
     fields = payload.model_fields_set
     if "cv_document_id" in fields:
-        application.cv_document = require_candidate_document(
-            db, application.candidate_id, payload.cv_document_id
-        )
+        if application.cv_document_id != payload.expected_cv_document_id:
+            raise ApplicationCvConflictError("The selected CV changed. Reload this application.")
+        if application.cv_document_id != payload.cv_document_id:
+            ensure_processable(application)
+            if application.status != "active":
+                raise ApplicationConflictError("Reopen this application before changing its CV.")
+            document = require_candidate_document(
+                db, application.candidate_id, payload.cv_document_id
+            )
+            require_available_cv(document)
+            add_history(
+                db,
+                application,
+                event_type="cv_changed",
+                from_stage=application.current_stage,
+                to_stage=application.current_stage,
+                from_status=application.status,
+                to_status=application.status,
+                note=None,
+                changed_at=datetime.now(timezone.utc),
+                from_cv=application.cv_document,
+                to_cv=document,
+            )
+            application.cv_document = document
     if "source" in fields:
         application.source = clean_note(payload.source)
     if "manual_priority" in fields:
         application.manual_priority = payload.manual_priority
     db.flush()
     return application
+
+
+def bulk_change_stage(
+    db: Session,
+    job_id: str,
+    application_ids: list[str],
+    stage_id: str,
+    expected_stage_ids: dict[str, str],
+    note: str | None,
+) -> dict[str, int]:
+    job = require_job(db, job_id)
+    if job.status not in {"open", "paused"}:
+        raise ApplicationConflictError("Open or pause this job before moving applications.")
+    applications = db.scalars(
+        select(Application)
+        .where(Application.id.in_(application_ids))
+        .order_by(Application.id)
+        .with_for_update(of=Application)
+        .options(*query_options())
+        .execution_options(populate_existing=True)
+    ).all()
+    if len(applications) != len(application_ids):
+        raise ApplicationNotFoundError("A selected application no longer exists.")
+    for application in applications:
+        if application.job_id != job_id:
+            raise ApplicationConflictError("Select applications from this job only.")
+        if application.status != "active":
+            raise ApplicationConflictError("Reopen completed applications before moving them.")
+        if application.current_stage_id != expected_stage_ids[application.id]:
+            raise ApplicationConflictError("An application has moved. Refresh and select it again.")
+    require_stage(db, applications[0], stage_id)
+    updated = 0
+    for application in applications:
+        if application.current_stage_id != stage_id:
+            change_stage(db, application, stage_id, note)
+            updated += 1
+    return {"updated_count": updated, "unchanged_count": len(applications) - updated}
 
 
 def change_stage(
@@ -472,6 +578,12 @@ def history_payload(item: ApplicationStageHistory) -> dict[str, Any]:
         "to_status": item.to_status,
         "disposition_reason_id": item.disposition_reason_id,
         "disposition_reason_name": item.disposition_reason_name,
+        "from_cv_document_id": item.from_cv_document_id,
+        "from_cv_filename": item.from_cv_filename,
+        "to_cv_document_id": item.to_cv_document_id,
+        "to_cv_filename": item.to_cv_filename,
         "note": item.note,
         "changed_at": item.changed_at,
+        "actor": item.actor,
+        "actor_kind": item.actor_kind,
     }

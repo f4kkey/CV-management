@@ -10,6 +10,11 @@ class DomainModel(BaseModel):
     model_config = ConfigDict(from_attributes=True, extra="forbid")
 
 
+class AuditUser(DomainModel):
+    id: str
+    username: str
+
+
 class CandidateRead(DomainModel):
     id: str
     full_name: str | None
@@ -65,7 +70,6 @@ class CandidateSummary(DomainModel):
     application_count: int = 0
     active_application_count: int = 0
     skills: list[str] = Field(default_factory=list)
-    tags: list[str] = Field(default_factory=list)
 
 
 class CandidatePage(DomainModel):
@@ -83,6 +87,8 @@ class CandidateProfileRevisionRead(DomainModel):
     source_document_id: str | None
     profile: dict[str, Any]
     created_at: datetime
+    actor: AuditUser | None
+    actor_kind: Literal["user", "system", "unknown"]
 
 
 class CandidateNoteCreate(DomainModel):
@@ -94,17 +100,8 @@ class CandidateNoteRead(CandidateNoteCreate):
     candidate_id: str
     created_at: datetime
     updated_at: datetime
-
-
-class CandidateTagCreate(DomainModel):
-    name: str = Field(min_length=1, max_length=50)
-
-
-class CandidateTagRead(CandidateTagCreate):
-    id: str
-    candidate_id: str
-    normalized_name: str
-    created_at: datetime
+    created_by: AuditUser | None
+    updated_by: AuditUser | None
 
 
 class CandidateDocumentRead(CVDocumentRead):
@@ -117,7 +114,6 @@ class CandidateDocumentRead(CVDocumentRead):
 class CandidateDetail(CandidateRead):
     documents: list[CandidateDocumentRead] = Field(default_factory=list)
     notes: list[CandidateNoteRead] = Field(default_factory=list)
-    tags: list[CandidateTagRead] = Field(default_factory=list)
 
 
 class DocumentAssignment(DomainModel):
@@ -352,19 +348,41 @@ class JobApplicationCreate(DomainModel):
 
 class ApplicationUpdate(DomainModel):
     cv_document_id: str | None = None
+    expected_cv_document_id: str | None = None
     source: str | None = Field(default=None, max_length=100)
     manual_priority: int | None = Field(default=None, ge=1, le=5)
 
     @model_validator(mode="after")
     def cv_is_not_null(self):
-        if "cv_document_id" in self.model_fields_set and self.cv_document_id is None:
-            raise ValueError("CV document cannot be null.")
+        if "cv_document_id" in self.model_fields_set:
+            if self.cv_document_id is None:
+                raise ValueError("CV document cannot be null.")
+            if "expected_cv_document_id" not in self.model_fields_set:
+                raise ValueError("The current CV document ID must be provided, or null if none.")
+        elif "expected_cv_document_id" in self.model_fields_set:
+            raise ValueError("The expected CV document ID is only used when changing the CV.")
         return self
 
 
 class ApplicationStageChange(DomainModel):
     stage_id: str
     note: str | None = Field(default=None, max_length=2000)
+
+
+class ApplicationBulkStageChange(DomainModel):
+    application_ids: list[str] = Field(min_length=1, max_length=100)
+    stage_id: str
+    expected_stage_ids: dict[str, str]
+    note: str | None = Field(default=None, max_length=2000)
+
+    @model_validator(mode="after")
+    def validate_selection(self):
+        selected = set(self.application_ids)
+        if len(selected) != len(self.application_ids):
+            raise ValueError("Select each application once.")
+        if set(self.expected_stage_ids) != selected:
+            raise ValueError("Provide the current stage of every selected application.")
+        return self
 
 
 class ApplicationReopen(DomainModel):
@@ -440,7 +458,9 @@ class ApplicationPage(DomainModel):
 class ApplicationStageHistoryRead(DomainModel):
     id: str
     application_id: str
-    event_type: Literal["created", "moved", "rejected", "withdrawn", "hired", "reopened"]
+    event_type: Literal[
+        "created", "moved", "rejected", "withdrawn", "hired", "reopened", "cv_changed"
+    ]
     from_stage_id: str | None
     from_stage_name: str | None
     to_stage_id: str | None
@@ -449,8 +469,14 @@ class ApplicationStageHistoryRead(DomainModel):
     to_status: ApplicationStatus
     disposition_reason_id: str | None
     disposition_reason_name: str | None
+    from_cv_document_id: str | None
+    from_cv_filename: str | None
+    to_cv_document_id: str | None
+    to_cv_filename: str | None
     note: str | None
     changed_at: datetime
+    actor: AuditUser | None
+    actor_kind: Literal["user", "system", "unknown"]
 
 
 class RankingResultRead(DomainModel):

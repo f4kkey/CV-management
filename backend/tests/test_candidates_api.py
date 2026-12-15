@@ -18,7 +18,7 @@ def profile(name="Ada Lovelace", email="ada@example.test"):
     }
 
 
-def test_candidate_profile_history_search_notes_tags_and_archive(app_client):
+def test_candidate_profile_history_search_notes_and_archive(app_client):
     client, _, _ = app_client
     created = client.post("/api/candidates", json={"profile": profile()})
     assert created.status_code == 201
@@ -52,18 +52,6 @@ def test_candidate_profile_history_search_notes_tags_and_archive(app_client):
     )
     assert note.status_code == 201
     assert note.json()["body"] == "Strong portfolio"
-    tag = client.post(
-        f"/api/candidates/{candidate_id}/tags",
-        json={"name": " Backend "},
-    )
-    assert tag.status_code == 201
-    assert tag.json()["name"] == "Backend"
-    duplicate_tag = client.post(
-        f"/api/candidates/{candidate_id}/tags",
-        json={"name": "backend"},
-    )
-    assert duplicate_tag.status_code == 409
-
     assert client.post(f"/api/candidates/{candidate_id}/archive").status_code == 200
     assert client.get("/api/candidates").json()["total"] == 0
     assert client.get("/api/candidates", params={"archived": True}).json()["total"] == 1

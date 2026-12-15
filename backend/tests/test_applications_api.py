@@ -1,3 +1,7 @@
+from thesis_backend.models import Application, CVDocument, ExtractionJob
+from thesis_backend.services import extraction
+
+
 def profile(name, email):
     return {
         "personal_information": {
@@ -121,8 +125,12 @@ def test_duplicate_wrong_cv_and_closed_job_are_rejected(app_client):
     )
     job = open_job(client)
 
-    assert create_application(client, job, candidate, document).status_code == 201
-    assert create_application(client, job, candidate, document).status_code == 409
+    created = create_application(client, job, candidate, document)
+    assert created.status_code == 201
+    duplicate = create_application(client, job, candidate, document)
+    assert duplicate.status_code == 409
+    assert duplicate.json()["detail"]["application_id"] == created.json()["id"]
+    assert duplicate.json()["detail"]["code"] == "duplicate_application"
     wrong_cv = client.post(
         "/api/applications",
         json={
@@ -186,3 +194,91 @@ def test_terminal_status_requires_reopen_and_history_is_audited(app_client):
         json={"stage_id": screening["id"]},
     )
     assert len(client.get(f"/api/applications/{ident}/history").json()) == before
+
+
+def test_change_cv_audits_snapshot_and_conflicts_without_overwriting(app_client):
+    client, files, _ = app_client
+    candidate, original = candidate_with_cv(client)
+    _, other_document = candidate_with_cv(client, "Grace Hopper", "grace@example.test")
+    upload = client.post(
+        f"/api/candidates/{candidate['id']}/documents",
+        files={"file": ("new-cv.txt", b"Updated CV source", "text/plain")},
+    )
+    assert upload.status_code == 202
+    replacement = upload.json()["id"]
+    job = open_job(client)
+    current = create_application(client, job, candidate, original).json()
+    path = f"/api/applications/{current['id']}"
+    current = client.get(path).json()
+
+    def change(target, expected=original["id"]):
+        return client.patch(path, json={
+            "cv_document_id": target, "expected_cv_document_id": expected,
+        })
+
+    assert client.patch(path, json={"cv_document_id": replacement}).status_code == 422
+    assert change(original["id"]).status_code == 200
+    assert change(other_document["id"]).status_code == 409
+    assert change("missing").status_code == 404
+    assert "being processed" in change(replacement).json()["detail"]
+    with extraction.SessionLocal() as db:
+        db.get(ExtractionJob, replacement).status = "failed"
+        document = db.get(CVDocument, replacement)
+        object_key = document.object_key
+        db.commit()
+    contents = files.pop(object_key)
+    missing = change(replacement)
+    assert missing.status_code == 409
+    assert "original file" in missing.json()["detail"]
+    assert [item["event_type"] for item in client.get(f"{path}/history").json()] == ["created"]
+    files[object_key] = contents
+
+    assert client.post(f"/api/jobs/{job['id']}/pause").status_code == 200
+    response = change(replacement)
+    assert response.status_code == 200, response.text
+    updated = response.json()
+    assert updated["cv_document"] == {"id": replacement, "filename": "new-cv.txt"}
+    for field in ("current_stage", "status", "applied_at", "stage_changed_at", "status_changed_at"):
+        assert updated[field] == current[field]
+    assert client.get(f"/api/documents/{original['id']}/original").status_code == 200
+    assert client.get(f"/api/documents/{replacement}/original").content == contents
+    stale = change(replacement)
+    assert stale.status_code == 409
+    assert stale.json()["detail"]["code"] == "cv_changed"
+    assert change(replacement, expected=replacement).status_code == 200
+    history = client.get(f"{path}/history").json()
+    assert [item["event_type"] for item in history] == ["cv_changed", "created"]
+    assert history[0]["from_cv_document_id"] == original["id"]
+    assert history[0]["from_cv_filename"] == "Ada Lovelace.txt"
+    assert history[0]["to_cv_document_id"] == replacement
+    assert history[0]["to_cv_filename"] == "new-cv.txt"
+
+    assert client.post(f"/api/jobs/{job['id']}/close").status_code == 200
+    assert change(original["id"], expected=replacement).status_code == 409
+    assert client.patch(path, json={"source": "Manual"}).json()["source"] == "Manual"
+    assert client.post(f"/api/jobs/{job['id']}/open").status_code == 200
+    assert client.post(
+        f"{path}/reject", json={"reason_id": reason(client, "rejected")["id"]}
+    ).status_code == 200
+    assert change(original["id"], expected=replacement).status_code == 409
+
+
+def test_legacy_application_can_select_first_cv(app_client):
+    client, _, _ = app_client
+    candidate, document = candidate_with_cv(client)
+    job = open_job(client)
+    application = create_application(client, job, candidate, document).json()
+    path = f"/api/applications/{application['id']}"
+    with extraction.SessionLocal() as db:
+        db.get(Application, application["id"]).cv_document_id = None
+        db.delete(db.get(ExtractionJob, document["id"]))
+        db.commit()
+
+    result = client.patch(path, json={
+        "cv_document_id": document["id"], "expected_cv_document_id": None,
+    })
+    assert result.status_code == 200, result.text
+    event = client.get(f"{path}/history").json()[0]
+    assert event["event_type"] == "cv_changed"
+    assert event["from_cv_document_id"] is None
+    assert event["to_cv_document_id"] == document["id"]

@@ -11,7 +11,6 @@ from thesis_backend.models import (
     Candidate,
     CandidateNote,
     CandidateProfileRevision,
-    CandidateTag,
     CVDocument,
 )
 from thesis_backend.schemas.extraction import CvProfile
@@ -40,11 +39,6 @@ def normalize_email(value: str | None) -> str | None:
 def normalize_phone(value: str | None) -> str | None:
     digits = re.sub(r"\D", "", value or "")
     return digits or None
-
-
-def normalize_tag(value: str) -> tuple[str, str]:
-    display = normalize_spaces(value)
-    return display, display.casefold()
 
 
 def profile_dict(profile: CvProfile | dict[str, Any]) -> dict[str, Any]:
@@ -86,6 +80,7 @@ def create_candidate(
     )
     db.add(candidate)
     db.flush()
+    actor_id = db.info.get("actor_id")
     db.add(
         CandidateProfileRevision(
             candidate_id=candidate.id,
@@ -93,6 +88,8 @@ def create_candidate(
             source=source,
             source_document_id=source_document_id,
             profile=data,
+            actor_id=actor_id,
+            actor_kind="user" if actor_id else "system",
         )
     )
     return candidate
@@ -123,6 +120,7 @@ def update_profile(
     candidate.profile = data
     candidate.profile_source = source
     candidate.profile_version = version
+    actor_id = db.info.get("actor_id")
     db.add(
         CandidateProfileRevision(
             candidate_id=candidate.id,
@@ -130,23 +128,27 @@ def update_profile(
             source=source,
             source_document_id=source_document_id,
             profile=data,
+            actor_id=actor_id,
+            actor_kind="user" if actor_id else "system",
         )
     )
     db.flush()
     return candidate
 
 
-def get_candidate(db: Session, candidate_id: str) -> Candidate | None:
-    return db.scalar(
+def get_candidate(db: Session, candidate_id: str, *, lock: bool = False) -> Candidate | None:
+    statement = (
         select(Candidate)
         .where(Candidate.id == candidate_id)
         .options(
             selectinload(Candidate.documents).selectinload(CVDocument.extraction_jobs),
             selectinload(Candidate.notes),
-            selectinload(Candidate.tags),
             selectinload(Candidate.profile_revisions),
         )
     )
+    if lock:
+        statement = statement.with_for_update(of=Candidate).execution_options(populate_existing=True)
+    return db.scalar(statement)
 
 
 def delete_candidate(db: Session, candidate: Candidate) -> None:
@@ -179,7 +181,6 @@ def list_candidates(
     q: str | None,
     skill: str | None,
     location: str | None,
-    tag: str | None,
     archived: bool,
     sort: str,
     direction: str,
@@ -207,10 +208,6 @@ def list_candidates(
         conditions.append(cast(Candidate.profile, Text).ilike(f"%{normalize_spaces(skill)}%"))
     if location:
         conditions.append(Candidate.location.ilike(f"%{normalize_spaces(location)}%"))
-    if tag:
-        _, normalized = normalize_tag(tag)
-        conditions.append(Candidate.tags.any(CandidateTag.normalized_name == normalized))
-
     sort_columns = {
         "updated_at": Candidate.updated_at,
         "created_at": Candidate.created_at,
@@ -228,7 +225,6 @@ def list_candidates(
         .where(*conditions)
         .options(
             selectinload(Candidate.documents),
-            selectinload(Candidate.tags),
             selectinload(Candidate.applications),
         )
         .order_by(order, Candidate.id)
@@ -267,7 +263,6 @@ def candidate_summary(candidate: Candidate) -> dict[str, Any]:
             item.status == "active" for item in candidate.applications
         ),
         "skills": candidate_skills(candidate),
-        "tags": [tag.name for tag in candidate.tags],
     }
 
 
@@ -284,19 +279,15 @@ def find_contact_matches(
     phones.discard(None)
     if not emails and not phones:
         return []
-
-    candidates = db.scalars(
-        select(Candidate).where(Candidate.archived_at.is_(None))
-    ).all()
+    candidates = db.scalars(select(Candidate).where(Candidate.archived_at.is_(None)))
     return [
-        candidate
-        for candidate in candidates
-        if candidate.id != exclude_candidate_id
-        and (
+        candidate for candidate in candidates
+        if candidate.id != exclude_candidate_id and (
             normalize_email(candidate.primary_email) in emails
             or normalize_phone(candidate.primary_phone) in phones
         )
     ]
+
 
 
 def archive_candidate(db: Session, candidate: Candidate) -> None:
@@ -335,22 +326,8 @@ def add_note(db: Session, candidate: Candidate, body: str) -> CandidateNote:
     normalized = normalize_spaces(body)
     if not normalized:
         raise ValueError("A note cannot be empty.")
-    note = CandidateNote(candidate=candidate, body=normalized)
+    actor_id = db.info.get("actor_id")
+    note = CandidateNote(candidate=candidate, body=normalized, created_by_id=actor_id)
     db.add(note)
     db.flush()
     return note
-
-
-def add_tag(db: Session, candidate: Candidate, name: str) -> CandidateTag:
-    display, normalized = normalize_tag(name)
-    if not normalized:
-        raise ValueError("A tag cannot be empty.")
-    tag = CandidateTag(
-        candidate=candidate,
-        name=display,
-        normalized_name=normalized,
-    )
-    db.add(tag)
-    db.flush()
-    return tag
-
