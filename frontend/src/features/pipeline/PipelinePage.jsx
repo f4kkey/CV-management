@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { api } from './api';
-import CandidateShell from './CandidateShell';
-import Icon from './Icon';
+import { api } from '../../shared/api/api';
+import CandidateShell from '../../app/layout/CandidateShell';
+import Icon from '../../shared/ui/Icon';
 import JobApplications from './JobApplications';
 
 export default function PipelinePage() {
@@ -15,7 +15,16 @@ export default function PipelinePage() {
 
   useEffect(() => {
     let active = true;
-    api('/jobs?page_size=100&sort=updated_at').then(result => {
+    async function allJobs() {
+      const first = await api('/jobs?page_size=100&sort=updated_at');
+      const items = [...first.items];
+      for (let page = 2; (page - 1) * 100 < first.total; page += 1) {
+        const next = await api('/jobs?page_size=100&sort=updated_at&page=' + page);
+        items.push(...next.items);
+      }
+      return { items: [...new Map(items.map(item => [item.id, item])).values()] };
+    }
+    allJobs().then(result => {
       if (!active) return;
       const operational = result.items.filter(item => ['open', 'paused'].includes(item.status));
       setJobs(operational);
@@ -53,7 +62,7 @@ export default function PipelinePage() {
         <div><span className={`job-status ${job.status}`}>{job.status}</span><h2>{job.title}</h2><p>{[job.department, job.location, job.employment_type].filter(Boolean).join(' · ') || 'Job details not set'}</p></div>
         <dl><div><dt>Active</dt><dd>{job.active_application_count}</dd></div><div><dt>All applications</dt><dd>{job.application_count}</dd></div><div><dt>Hired</dt><dd>{job.hired_count}</dd></div></dl>
       </section>
-      <JobApplications job={job} compactHeading />
+      <JobApplications key={job.id} job={job} compactHeading />
     </> : <section className="workspace-section page-empty"><Icon name="pipeline" size={30} /><h2>No operational jobs</h2><p>Create and open a job before adding candidates to its pipeline.</p><Link className="button" to="/jobs">Go to jobs</Link></section>}
   </CandidateShell>;
 }

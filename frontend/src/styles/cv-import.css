@@ -1,0 +1,47 @@
+/* CV import: preview and draft stay distinct until the form is saved. */
+.import-workspace { grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); }
+.import-workspace .panel { min-width: 0; box-shadow: none; }
+.import-workspace .panel-heading { min-height: 62px; gap: 12px; }
+.import-workspace .panel-heading h2 { font-size: 15px; }
+.import-file-heading { min-width: 0; display: grid; gap: 3px; }
+.import-file-heading small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.import-original .panel-heading button, .import-details .panel-heading button { flex: none; }
+.import-form-scroll { height: clamp(560px, 72vh, 900px); overflow: auto; }
+.import-details .editor-group > label { display: grid; gap: 6px; }
+.import-details .editor-group > label + label { margin-top: 10px; }
+.import-note { margin: 0; padding: 12px 16px; background: var(--surface-soft); color: var(--muted); border-bottom: 1px solid var(--line); }
+.import-feedback { margin: 0; padding: 10px 16px; color: var(--blue-dark); border-bottom: 1px solid var(--line); }
+.import-dropzone { height: 100%; min-height: 235px; display: grid; place-content: center; justify-items: center; gap: 9px; padding: 24px; text-align: center; }
+.import-dropzone h3, .import-dropzone p { margin: 0; }
+.import-dropzone button { margin-top: 5px; }
+.profile-editor-fields { border: 0; padding: 0; margin: 0; min-inline-size: 0; }
+.import-editor-section { border-bottom: 1px solid var(--line); }
+.import-editor-section summary { display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 8px 16px; font-weight: 650; cursor: pointer; list-style: none; }
+.import-editor-section summary::-webkit-details-marker { display: none; }
+.import-editor-section summary:hover { background: var(--surface-soft); }
+.import-editor-section summary span { color: var(--muted); font-size: 11px; }
+.import-editor-section summary svg { margin-left: auto; transition: transform .16s ease-out; }
+.import-editor-section[open] summary svg { transform: rotate(180deg); }
+.import-editor-section .editor-group { border-bottom: 0; }
+.import-editor-section .editor-record:last-of-type { margin-bottom: 12px; }
+.import-replace { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.import-replace p { flex: 1 1 260px; margin: 0; }
+@media (max-width: 900px) {
+  .import-workspace { grid-template-columns: minmax(0, 1fr); }
+  .import-original .document { height: min(34vh, 360px); }
+  .import-form-scroll { height: auto; overflow: visible; }
+}
+@media (max-width: 600px) {
+  .cv-import:has(.import-save-ready) { padding-bottom: 64px; }
+  .cv-import .import-save-ready {
+    position: fixed;
+    right: 12px;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    z-index: 5;
+    min-height: 44px;
+    box-shadow: 0 4px 16px rgba(31, 45, 69, .16);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .import-editor-section summary svg { transition: none; }
+}

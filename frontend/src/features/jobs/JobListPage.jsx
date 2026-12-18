@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { api, jsonOptions } from './api';
-import CandidateShell from './CandidateShell';
-import Icon from './Icon';
+import { api, jsonOptions } from '../../shared/api/api';
+import CandidateShell from '../../app/layout/CandidateShell';
+import Icon from '../../shared/ui/Icon';
 
 const statuses = ['', 'draft', 'open', 'paused', 'closed', 'archived'];
 

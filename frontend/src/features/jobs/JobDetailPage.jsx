@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { api, jsonOptions } from './api';
-import CandidateShell from './CandidateShell';
-import { JobProcessSummary } from './JobApplications';
-import Icon from './Icon';
+import { api, jsonOptions } from '../../shared/api/api';
+import CandidateShell from '../../app/layout/CandidateShell';
+import HiringManagerAssignments from '../accounts/HiringManagerAssignments';
+import { useWorkspaceSession } from '../../app/auth/SessionWorkspace';
+import JobProcessSummary from '../pipeline/JobProcessSummary';
+import Icon from '../../shared/ui/Icon';
 
 const blankRequirement = {
   category: 'skill', label: '', description: '', required: false, weight: 3,
@@ -68,6 +70,7 @@ function RequirementForm({ initial, onSave, onCancel, disabled }) {
 }
 
 export default function JobDetailPage() {
+  const { user } = useWorkspaceSession();
   const { jobId } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const [job, setJob] = useState(null);
@@ -155,7 +158,9 @@ export default function JobDetailPage() {
     </div>
     {tab === 'overview' && <div className="job-overview">
       <JobForm job={job} disabled={saving || archived} onSave={payload => action('', jsonOptions('PATCH', payload))} />
-      <aside className="job-overview-summary"><h2>Hiring brief</h2><dl><div><dt>Status</dt><dd>{job.status}</dd></div><div><dt>Department</dt><dd>{job.department || 'Not set'}</dd></div><div><dt>Location</dt><dd>{job.location || 'Not set'}</dd></div><div><dt>Experience</dt><dd>{job.minimum_experience ?? '-'} to {job.maximum_experience ?? '-'} years</dd></div></dl></aside>
+      <aside className="job-overview-summary"><h2>Hiring brief</h2><dl><div><dt>Status</dt><dd>{job.status}</dd></div><div><dt>Department</dt><dd>{job.department || 'Not set'}</dd></div><div><dt>Location</dt><dd>{job.location || 'Not set'}</dd></div><div><dt>Experience</dt><dd>{job.minimum_experience ?? '-'} to {job.maximum_experience ?? '-'} years</dd></div></dl>
+        {user.role === 'administrator' && <HiringManagerAssignments key={job.id} jobId={job.id} />}
+      </aside>
     </div>}
     {tab === 'requirements' && <section className="detail-card requirements-card">
         <div className="card-heading"><h2>Requirements</h2><span>{job.requirement_count} total</span><button disabled={saving || archived} onClick={() => { setEditingRequirement(null); setAddingRequirement(true); }}>Add requirement</button></div>

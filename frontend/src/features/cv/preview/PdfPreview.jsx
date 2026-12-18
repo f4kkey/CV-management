@@ -67,10 +67,14 @@ export default function PdfPreview({ source }) {
         const messages = {
           PasswordException: 'This PDF is password protected. Remove the password and try again.',
           InvalidPDFException: 'This PDF has an invalid structure and cannot be previewed.',
-          MissingPDFException: 'The PDF could not be found.',
+          MissingPDFException: 'The original CV file is missing.',
           UnexpectedResponseException: 'The PDF could not be downloaded from the server.',
         };
-        setError(messages[problem?.name] || `Cannot preview this PDF: ${problem?.message || 'unknown PDF error'}`);
+        const storageMessages = {
+          404: 'The original CV file is missing.',
+          503: 'CV storage is temporarily unavailable. Try again shortly.',
+        };
+        setError(storageMessages[problem?.status] || messages[problem?.name] || 'This PDF could not be previewed.');
       });
     return () => { cancelled = true; task?.destroy(); };
   }, [source]);

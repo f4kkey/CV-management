@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, responseJson } from './api';
-import CandidateShell from './CandidateShell';
-import Icon from './Icon';
+import { api } from '../../shared/api/api';
+import CandidateShell from '../../app/layout/CandidateShell';
+import Icon from '../../shared/ui/Icon';
 
 function StageStrip({ stages }) {
   stages = stages || [];
@@ -28,7 +28,7 @@ export default function OverviewPage() {
       api('/jobs?page_size=100&sort=updated_at'),
       api('/candidates?page_size=1'),
       api('/applications?status=active&page_size=8&sort=stage_changed_at'),
-      fetch('/api/extractions').then(responseJson),
+      api('/extractions'),
     ]).then(([jobs, candidates, applications, extractions]) => {
       if (active) setData({ jobs: jobs.items, candidates: candidates.total, applications: applications.items, extractions });
     }).catch(problem => { if (active) setError(problem.message); })

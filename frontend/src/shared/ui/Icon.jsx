@@ -1,6 +1,7 @@
 import React from 'react';
 
 const paths = {
+  grip: <><circle cx="8" cy="5" r="1"/><circle cx="16" cy="5" r="1"/><circle cx="8" cy="12" r="1"/><circle cx="16" cy="12" r="1"/><circle cx="8" cy="19" r="1"/><circle cx="16" cy="19" r="1"/></>,
   overview: <><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></>,
   pipeline: <><path d="M4 6h5v5H4zM15 13h5v5h-5zM15 3h5v5h-5z"/><path d="M9 8h3a3 3 0 0 1 3 3v2M12 11v5a2 2 0 0 0 2 2h1"/></>,
   candidates: <><circle cx="9" cy="8" r="3"/><path d="M3.5 20v-2a5.5 5.5 0 0 1 11 0v2M16 4.5a3 3 0 0 1 0 5.8M17 14a4 4 0 0 1 3.5 4v2"/></>,
