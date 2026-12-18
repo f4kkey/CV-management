@@ -2,6 +2,7 @@ import hashlib
 import logging
 import shutil
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Lock
@@ -9,13 +10,16 @@ from threading import Lock
 from thesis_backend.config import settings
 from thesis_backend.services.document_reader import extract_document
 
-from sqlalchemy import func, select
-from sqlalchemy.orm import selectinload
+from sqlalchemy import func, select, text
+from sqlalchemy.orm import Session, selectinload
 
-from thesis_backend.models import CVDocument, ExtractionJob
+from thesis_backend.models import Candidate, CVDocument, ExtractionJob
+from thesis_backend.schemas.extraction import CvProfile, SourceDocument
 from thesis_backend.database.session import SessionLocal
 from thesis_backend.services import candidates as candidate_service
+from thesis_backend.services import object_storage
 from thesis_backend.services.model_client import extract_profile
+from thesis_backend.services.vision_extraction import InvalidVisionDocumentError, extract_pdf_profile
 
 logger = logging.getLogger("thesis_backend.performance")
 
@@ -64,25 +68,55 @@ def job_to_dict(job: ExtractionJob) -> dict:
 
     return result
 
-def create_job(
+class CandidateUnavailableError(ValueError):
+    pass
+
+
+class DuplicateDocumentError(ValueError):
+    def __init__(self, document: CVDocument):
+        self.document_id = document.id
+        self.candidate_id = document.candidate_id
+
+
+def store_upload(
     ident: str,
     filename: str,
     object_key: str,
     content_type: str,
     file_size: int,
-    sha256: str,
+    source: Path,
     candidate_id: str | None = None,
+    *,
+    profile: dict | None = None,
+    actor_id: str | None = None,
 ) -> dict | None:
+    sha256 = source_hash(source)
     with queue_lock:
         with SessionLocal() as db:
-            active_jobs = db.scalar(
-                select(func.count(ExtractionJob.id)).where(
-                    ExtractionJob.status.in_(ACTIVE_STATUSES)
+            db.info["actor_id"] = actor_id
+            if db.get_bind().dialect.name == "postgresql":
+                # The key serializes competing uploads across API workers.
+                lock_key = int.from_bytes(bytes.fromhex(sha256)[:8], "big", signed=True)
+                db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": lock_key})
+            duplicate = db.scalar(select(CVDocument).where(
+                CVDocument.sha256 == sha256,
+            ).order_by(CVDocument.created_at, CVDocument.id).limit(1))
+            if duplicate is not None:
+                raise DuplicateDocumentError(duplicate)
+            if candidate_id is not None:
+                candidate = db.scalar(
+                    select(Candidate).where(Candidate.id == candidate_id).with_for_update()
                 )
-            ) or 0
-
-            if active_jobs >= MAX_ACTIVE_JOBS:
-                return None
+                if candidate is None or candidate.archived_at is not None:
+                    raise CandidateUnavailableError(candidate_id)
+            if profile is None:
+                active_jobs = db.scalar(
+                    select(func.count(ExtractionJob.id)).where(
+                        ExtractionJob.status.in_(ACTIVE_STATUSES)
+                    )
+                ) or 0
+                if active_jobs >= MAX_ACTIVE_JOBS:
+                    return None
 
             document = CVDocument(
                 id=ident,
@@ -95,28 +129,37 @@ def create_job(
                 candidate_match_status="assigned" if candidate_id else "unassigned",
                 candidate_match_ids=[],
             )
-            job = ExtractionJob(id=ident, document=document, status="queued")
-
+            job = ExtractionJob(
+                id=ident, document=document, status="queued" if profile is None else "complete",
+            )
             db.add(document)
-            db.commit()
-            db.refresh(job)
+            db.flush()
+            if profile is not None:
+                assign_document_profile(db, document, profile, source="manual")
+                db.flush()
+            result = job_to_dict(job)
+            try:
+                object_storage.store_original(source, object_key, content_type)
+                db.commit()
+            except Exception:
+                try:
+                    object_storage.remove_file(object_key)
+                except object_storage.ACCESS_ERRORS:
+                    logger.exception("Unable to clean up object for failed upload %s", ident)
+                raise
 
-            return job_to_dict(job)
+    if profile is not None:
+        return result
 
-
-def find_duplicate_document(sha256: str) -> dict | None:
-    with SessionLocal() as db:
-        document = db.scalar(
-            select(CVDocument)
-            .where(CVDocument.sha256 == sha256)
-            .order_by(CVDocument.created_at)
-        )
-        if document is None:
-            return None
-        return {
-            "document_id": document.id,
-            "candidate_id": document.candidate_id,
-        }
+    try:
+        start_job(ident, source)
+    except RuntimeError:
+        logger.exception("Unable to schedule extraction %s", ident)
+        error = "Unable to start extraction."
+        update_job(ident, status="failed", error=error)
+        result.update(status="failed", error=error)
+        shutil.rmtree(source.parent, ignore_errors=True)
+    return result
 
 
 def get_job(ident: str) -> dict | None:
@@ -168,8 +211,9 @@ def update_job(ident: str, **values) -> None:
         db.commit()
 
 
-def update_candidate_profile(ident: str, profile: dict) -> dict:
+def update_candidate_profile(ident: str, profile: dict, *, actor_id: str) -> dict:
     with SessionLocal() as db:
+        db.info["actor_id"] = actor_id
         job = db.scalar(
             select(ExtractionJob)
             .where(ExtractionJob.id == ident)
@@ -195,6 +239,24 @@ def update_candidate_profile(ident: str, profile: dict) -> dict:
         return job_to_dict(job)
 
 
+def assign_document_profile(db: Session, document: CVDocument, profile: dict, *, source: str) -> None:
+    document.profile = profile
+    if document.candidate_id is not None:
+        document.candidate_match_status = "assigned"
+        document.candidate_match_ids = []
+        return
+    matches = candidate_service.find_contact_matches(db, profile)
+    if matches:
+        document.candidate_match_status = "needs_review"
+        document.candidate_match_ids = [item.id for item in matches]
+        return
+    document.candidate = candidate_service.create_candidate(
+        db, profile, source=source, source_document_id=document.id,
+    )
+    document.candidate_match_status = "assigned"
+    document.candidate_match_ids = []
+
+
 def complete_job(
     ident: str,
     profile: dict,
@@ -207,26 +269,7 @@ def complete_job(
         if job is None:
             return
 
-        document = job.document
-        document.profile = profile
-        if document.candidate_id is not None:
-            document.candidate_match_status = "assigned"
-            document.candidate_match_ids = []
-        else:
-            matches = candidate_service.find_contact_matches(db, profile)
-            if matches:
-                document.candidate_match_status = "needs_review"
-                document.candidate_match_ids = [item.id for item in matches]
-            else:
-                candidate = candidate_service.create_candidate(
-                    db,
-                    profile,
-                    source="extraction",
-                    source_document_id=document.id,
-                )
-                document.candidate = candidate
-                document.candidate_match_status = "assigned"
-                document.candidate_match_ids = []
+        assign_document_profile(db, job.document, profile, source="extraction")
         job.status = "complete"
         job.seconds = seconds
         job.reader_seconds = reader_seconds
@@ -236,6 +279,41 @@ def complete_job(
 
 def start_job(ident: str, source: Path) -> None:
     executor.submit(process, ident, source)
+
+
+class EmptyDocumentError(ValueError):
+    pass
+
+
+def read_document(source: Path) -> SourceDocument:
+    document = extract_document(source, ocr_dpi=settings.ocr_dpi)
+    if not any(page.lines for page in document.pages):
+        raise EmptyDocumentError("The reader found no usable text in this file.")
+    return document
+
+
+def extract_file(
+    source: Path, *, on_model_start: Callable[[], None] | None = None,
+) -> tuple[CvProfile, float, float]:
+    if source.suffix.lower() == ".pdf" and settings.extraction_model_provider != "vllm":
+        try:
+            return extract_pdf_profile(source, on_model_start=on_model_start)
+        except InvalidVisionDocumentError as error:
+            raise EmptyDocumentError(str(error)) from error
+
+    started = time.monotonic()
+    document = read_document(source)
+    reader_seconds = time.monotonic() - started
+    if on_model_start:
+        on_model_start()
+    started = time.monotonic()
+    profile = extract_profile(document)
+    return profile, reader_seconds, time.monotonic() - started
+
+
+def suggest_profile(source: Path) -> CvProfile:
+    profile, _, _ = extract_file(source)
+    return profile
 
 
 def process(ident: str, source: Path) -> None:
@@ -250,39 +328,14 @@ def process(ident: str, source: Path) -> None:
             source.stat().st_size,
         )
         update_job(ident, status="reading")
-        reader_started = time.monotonic()
-        document = extract_document(source, ocr_dpi=settings.ocr_dpi)
-        reader_seconds = time.monotonic() - reader_started
-
-        if not any(page.lines for page in document.pages):
-            raise ValueError("The reader found no usable text in this file.")
-
-        logger.info(
-            "Reader complete: id=%s seconds=%.3f pages=%d lines=%d "
-            "methods=%s warnings=%d",
-            ident,
-            reader_seconds,
-            len(document.pages),
-            sum(len(page.lines) for page in document.pages),
-            sorted({page.source_method for page in document.pages}),
-            len(getattr(document, "warnings", [])),
+        profile, reader_seconds, inference_seconds = extract_file(
+            source, on_model_start=lambda: update_job(ident, status="extracting"),
         )
-
-        update_job(ident, status="extracting")
-        inference_started = time.monotonic()
-        profile = extract_profile(document)
-        inference_seconds = time.monotonic() - inference_started
         total_seconds = time.monotonic() - started_at
 
         logger.info(
-            "Extraction complete: id=%s pages=%d reader=%.3fs "
-            "inference_and_postprocess=%.3fs total=%.3fs methods=%s",
-            ident,
-            len(document.pages),
-            reader_seconds,
-            inference_seconds,
-            total_seconds,
-            sorted({page.source_method for page in document.pages}),
+            "Extraction complete: id=%s reader=%.3fs inference_and_postprocess=%.3fs total=%.3fs",
+            ident, reader_seconds, inference_seconds, total_seconds,
         )
 
         complete_job(

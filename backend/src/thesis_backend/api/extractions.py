@@ -1,9 +1,16 @@
+import logging
 import shutil
 from pathlib import Path
+from threading import BoundedSemaphore
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, UploadFile
-from fastapi.responses import Response, StreamingResponse
+from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile
+from fastapi.responses import Response
+from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
+from thesis_backend.api.auth import require_recruitment_staff
+from thesis_backend.api.originals import stream_original
+from thesis_backend.models import User
 
 from thesis_backend.services import object_storage
 from thesis_backend.config import settings
@@ -16,6 +23,8 @@ router = APIRouter(
 )
 
 MAX_BYTES = 25 * 1024 * 1024
+preview_slot = BoundedSemaphore(1)
+logger = logging.getLogger(__name__)
 
 
 @router.get("")
@@ -28,84 +37,131 @@ async def upload(file: UploadFile):
     return await queue_upload(file)
 
 
-async def queue_upload(file: UploadFile, candidate_id: str | None = None):
-    suffix = Path(file.filename or '').suffix.lower()
-    if suffix not in {'.pdf', '.txt', '.md'}:
+@router.post("/preview", response_model=CvProfile)
+async def preview(file: UploadFile):
+    if not preview_slot.acquire(blocking=False):
         await file.close()
-        raise HTTPException(415, 'Choose a PDF, TXT or Markdown file.')
-    ident = uuid4().hex
-    folder = settings.data_dir / ident
-    folder.mkdir(parents=True)
-    source = folder / f"original{suffix}"
-    object_key = f"extractions/{ident}/original{suffix}"
+        raise HTTPException(429, "AI is reading another CV. Try again shortly.")
     try:
+        source, _ = await stage_file(file, uuid4().hex)
+        try:
+            return await run_in_threadpool(extraction_service.suggest_profile, source)
+        except extraction_service.EmptyDocumentError as error:
+            raise HTTPException(422, str(error)) from error
+        except Exception as error:
+            logger.exception("AI CV preview failed")
+            raise HTTPException(502, "AI extraction failed. Try again or enter the details manually.") from error
+        finally:
+            shutil.rmtree(source.parent, ignore_errors=True)
+    finally:
+        preview_slot.release()
+
+
+@router.post("/import", status_code=201)
+async def import_cv(
+    file: UploadFile,
+    profile: str = Form(),
+    candidate_id: str | None = Form(default=None),
+    actor: User = Depends(require_recruitment_staff),
+):
+    try:
+        details = CvProfile.model_validate_json(profile)
+    except ValidationError as error:
+        await file.close()
+        raise HTTPException(422, "The CV details are invalid. Review the form and try again.") from error
+
+    ident = uuid4().hex
+    source, size = await stage_file(file, ident)
+    try:
+        return await persist_upload(
+            file.filename, ident, source, size, candidate_id,
+            profile=details.model_dump(mode="json"), actor_id=actor.id,
+        )
+    finally:
+        shutil.rmtree(source.parent, ignore_errors=True)
+
+
+async def queue_upload(file: UploadFile, candidate_id: str | None = None):
+    ident = uuid4().hex
+    source, size = await stage_file(file, ident)
+    try:
+        return await persist_upload(file.filename, ident, source, size, candidate_id)
+    except BaseException:
+        shutil.rmtree(source.parent, ignore_errors=True)
+        raise
+
+
+async def stage_file(file: UploadFile, ident: str) -> tuple[Path, int]:
+    folder = settings.data_dir / ident
+    try:
+        suffix = Path(file.filename or "").suffix.lower()
+        if suffix not in {".pdf", ".txt", ".md"}:
+            raise HTTPException(415, "Choose a PDF, TXT or Markdown file.")
+        folder.mkdir(parents=True)
+        source = folder / f"original{suffix}"
         size = 0
-        with source.open('wb') as handle:
+        with source.open("wb") as handle:
             while chunk := await file.read(1024 * 1024):
                 size += len(chunk)
                 if size > MAX_BYTES:
-                    raise HTTPException(413, 'Maximum file size is 25 MB.')
+                    raise HTTPException(413, "Maximum file size is 25 MB.")
                 handle.write(chunk)
         if not size:
-            raise HTTPException(400, 'The file is empty.')
-        if suffix == '.pdf':
-            with source.open('rb') as handle:
-                if b'%PDF-' not in handle.read(1024):
-                    raise HTTPException(400, 'This file does not look like a PDF.')
+            raise HTTPException(400, "The file is empty.")
+        if suffix == ".pdf":
+            with source.open("rb") as handle:
+                if b"%PDF-" not in handle.read(1024):
+                    raise HTTPException(400, "This file does not look like a PDF.")
         else:
             try:
-                source.read_text(encoding='utf-8-sig')
-            except UnicodeError:
-                raise HTTPException(400, 'Text files must use UTF-8 encoding.')
-
-        content_type = (
-            "application/pdf"
-            if suffix == ".pdf"
-            else "text/plain"
-        )
-        sha256 = extraction_service.source_hash(source)
-        duplicate = extraction_service.find_duplicate_document(sha256)
-        if duplicate is not None:
-            raise HTTPException(
-                409,
-                detail={
-                    "message": "This exact CV file has already been uploaded.",
-                    "document_id": duplicate["document_id"],
-                    "candidate_id": duplicate["candidate_id"],
-                },
-            )
-
-        job = extraction_service.create_job(
-            ident=ident,
-            filename=Path(file.filename).name,
-            object_key=object_key,
-            content_type=content_type,
-            file_size=size,
-            sha256=sha256,
-            candidate_id=candidate_id,
-        )
-
-        if job is None:
-            raise HTTPException(
-                429,
-                "The extraction queue is full. Please try again shortly.",
-            )
-
-        object_storage.upload_file(
-            source=source,
-            object_key=object_key,
-            content_type=content_type,
-        )
-        extraction_service.start_job(ident, source)
-
-        return job
-    except Exception:
+                source.read_text(encoding="utf-8-sig")
+            except UnicodeError as error:
+                raise HTTPException(400, "Text files must use UTF-8 encoding.") from error
+        return source, size
+    except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
-        object_storage.remove_file(object_key)
-        extraction_service.remove_job(ident, delete_document=True)
         raise
     finally:
         await file.close()
+
+
+async def persist_upload(
+    filename: str,
+    ident: str,
+    source: Path,
+    size: int,
+    candidate_id: str | None,
+    *,
+    profile: dict | None = None,
+    actor_id: str | None = None,
+) -> dict:
+    try:
+        job = await run_in_threadpool(
+            extraction_service.store_upload,
+            ident=ident,
+            filename=Path(filename).name,
+            object_key=f"extractions/{ident}/{source.name}",
+            content_type="application/pdf" if source.suffix == ".pdf" else "text/plain",
+            file_size=size,
+            source=source,
+            candidate_id=candidate_id,
+            profile=profile,
+            actor_id=actor_id,
+        )
+    except extraction_service.DuplicateDocumentError as error:
+        raise HTTPException(409, detail={
+            "message": "This exact CV file has already been uploaded.",
+            "document_id": error.document_id,
+            "candidate_id": error.candidate_id,
+        }) from error
+    except object_storage.StorageUnavailableError as error:
+        raise HTTPException(503, str(error)) from error
+    except extraction_service.CandidateUnavailableError as error:
+        raise HTTPException(409, "The candidate changed. Reload before uploading.") from error
+
+    if job is None:
+        raise HTTPException(429, "The extraction queue is full. Please try again shortly.")
+    return job
 
 
 @router.get("/{ident}")
@@ -122,7 +178,7 @@ def get_job(ident: str):
 
 
 @router.patch("/{ident}/profile")
-def update_profile(ident: str, profile: CvProfile):
+def update_profile(ident: str, profile: CvProfile, actor: User = Depends(require_recruitment_staff)):
     try:
         UUID(ident)
     except ValueError:
@@ -138,6 +194,7 @@ def update_profile(ident: str, profile: CvProfile):
         return extraction_service.update_candidate_profile(
             ident,
             profile.model_dump(mode="json"),
+            actor_id=actor.id,
         )
     except ValueError as error:
         raise HTTPException(409, str(error))
@@ -176,28 +233,10 @@ def original(ident: str):
         raise HTTPException(404, "Extraction not found.")
 
     object_key, filename = file_info
-    response = object_storage.get_file(object_key)
-
-    def stream():
-        try:
-            while chunk := response.read(1024 * 1024):
-                yield chunk
-        finally:
-            response.close()
-            response.release_conn()
-
     media_type = (
         "application/pdf"
         if filename.lower().endswith(".pdf")
         else "text/plain"
     )
 
-    return StreamingResponse(
-        stream(),
-        media_type=media_type,
-        headers={
-            "Content-Disposition": f'inline; filename="{filename}"',
-            "X-Content-Type-Options": "nosniff",
-            "Cache-Control": "no-store",
-        },
-    )
+    return stream_original(object_key, filename, media_type)
