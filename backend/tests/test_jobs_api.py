@@ -1,3 +1,10 @@
+from sqlalchemy import func, select
+
+from thesis_backend import seed_demo
+from thesis_backend.models import Application, Candidate, CVDocument, Job
+from thesis_backend.services import extraction
+
+
 def create_job(client, title="Backend Engineer"):
     response = client.post(
         "/api/jobs",
@@ -148,3 +155,41 @@ def test_job_reorder_requires_complete_unique_set(app_client):
         json={"requirement_ids": [first["id"], first["id"]]},
     )
     assert duplicate.status_code == 422
+
+
+def test_job_draft_saves_requirements_and_rejects_duplicate_atomically(app_client):
+    client, _, _ = app_client
+    requirement = {"category": "skill", "label": "Python", "description": "Maintain APIs", "required": True}
+    saved = client.post("/api/jobs", json={
+        "title": "Platform Engineer", "requirements": [requirement, {"category": "skill", "label": "Docker"}],
+    })
+    assert saved.status_code == 201
+    assert saved.json()["status"] == "draft"
+    assert [(item["label"], item["position"], item["required"]) for item in saved.json()["requirements"]] == [
+        ("Python", 0, True), ("Docker", 1, False),
+    ]
+    failed = client.post("/api/jobs", json={
+        "title": "Duplicate draft", "requirements": [requirement, {**requirement, "label": " python "}],
+    })
+    assert failed.status_code == 409
+    assert client.get("/api/jobs", params={"q": "Duplicate draft"}).json()["total"] == 0
+
+
+def test_english_demo_is_repeatable_and_has_real_originals(app_client, monkeypatch):
+    client, files, _ = app_client
+    monkeypatch.setattr(seed_demo, "SessionLocal", extraction.SessionLocal)
+
+    seed_demo.main()
+    seed_demo.main()
+
+    with extraction.SessionLocal() as db:
+        assert db.scalar(select(func.count(Job.id))) == 5
+        assert db.scalar(select(func.count(Candidate.id))) == 32
+        assert db.scalar(select(func.count(CVDocument.id))) == 24
+        assert db.scalar(select(func.count(Application.id))) == 28
+        assert {item.status for item in db.scalars(select(Application))} >= {"active", "hired", "rejected"}
+        assert all(item.profile["languages"][0]["name"] == "English" for item in db.scalars(select(Candidate)))
+
+    assert len(files) == 24
+    assert all(content.startswith(b"%PDF-") for content in files.values())
+    assert client.get("/api/extractions/library").json()["total"] == 24

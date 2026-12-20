@@ -99,7 +99,7 @@ def test_application_creation_listing_and_independent_job_stages(app_client):
     interview = stage(client, first_job, "Interview")
     changed = client.post(
         f"/api/applications/{first.json()['id']}/stage",
-        json={"stage_id": interview["id"], "note": "Passed screening"},
+        json={"stage_id": interview["id"]},
     )
     assert changed.status_code == 200
     assert changed.json()["current_stage"]["name"] == "Interview"
@@ -346,3 +346,125 @@ def test_manual_application_can_start_without_cv_and_attach_it_later(app_client)
     client.post(f"/api/jobs/{job['id']}/close")
     assert client.post(endpoint, json={"full_name": "Job closed"}).status_code == 409
     assert client.get("/api/candidates", params={"q": "Job closed"}).json()["total"] == 0
+
+
+def test_directory_projects_only_the_selected_jobs_application(app_client):
+    client, _, _ = app_client
+    person = client.post("/api/candidates", json={"profile": profile("Ada", "ada@example.test")}).json()
+    other = client.post("/api/candidates", json={"profile": profile("Grace", "grace@example.test")}).json()
+    first = open_job(client, "Backend")
+    second = open_job(client, "Platform")
+
+    def apply(job, candidate):
+        return client.post(f"/api/jobs/{job['id']}/applications",
+                           json={"candidate_id": candidate["id"]}).json()
+
+    first_application = apply(first, person)
+    second_application = apply(second, person)
+    apply(second, other)
+    screening = stage(client, first, "Screening")
+    assert client.post(f"/api/applications/{first_application['id']}/stage",
+                       json={"stage_id": screening["id"]}).status_code == 200
+
+    response = client.get("/api/candidates", params={
+        "job_id": first["id"], "stage_id": screening["id"], "page_size": 1,
+    }).json()
+    assert response["total"] == 1
+    assert response["items"][0]["job_application"] == {
+        "id": first_application["id"], "stage_id": screening["id"],
+        "stage_name": "Screening", "status": "active",
+    }
+    assert client.get("/api/candidates", params={
+        "job_id": second["id"], "stage_id": screening["id"],
+    }).json()["total"] == 0
+    lookup = client.get("/api/candidates", params={"for_job_id": second["id"], "q": "Ada"}).json()
+    assert lookup["items"][0]["job_application"]["id"] == second_application["id"]
+    assert client.get("/api/candidates", params={"stage_id": screening["id"]}).status_code == 422
+
+
+def test_overview_counts_open_initial_steps_and_pending_identity(app_client):
+    client, _, _ = app_client
+    person = client.post("/api/candidates", json={"profile": profile("Ada", "ada@example.test")}).json()
+    active = open_job(client, "Backend")
+    paused = open_job(client, "Platform")
+    later = open_job(client, "Data")
+    applications = [client.post(f"/api/jobs/{job['id']}/applications",
+                               json={"candidate_id": person["id"]}).json()
+                    for job in (active, paused, later)]
+    client.post(f"/api/jobs/{paused['id']}/pause")
+    client.post(f"/api/applications/{applications[2]['id']}/stage",
+                json={"stage_id": stage(client, later, "Screening")["id"]})
+    upload = client.post("/api/extractions", files={"file": ("duplicate.txt", b"another CV", "text/plain")}).json()
+    extraction.complete_job(upload["id"], profile("A. Lovelace", "ada@example.test"), 1, .2, .8)
+
+    response = client.get("/api/overview")
+    assert response.status_code == 200
+    assert response.json() == {"intake": [{
+        "job_id": active["id"], "title": "Backend", "stage_id": applications[0]["current_stage"]["id"],
+        "stage_name": "Application Review", "count": 1,
+    }], "identity_reviews": 1}
+
+
+def test_bulk_intake_creates_independent_applications_and_rolls_back_stale_selection(app_client):
+    client, _, _ = app_client
+    job = open_job(client)
+    ada, resume = candidate_with_cv(client)
+    extraction.complete_job(resume["id"], profile("Ada Lovelace", "ada@example.test"), 1, .2, .8)
+    grace = client.post("/api/candidates", json={"profile": profile("Grace", "grace@example.test")}).json()
+    third = client.post("/api/candidates", json={"profile": profile("Evelyn", "evelyn@example.test")}).json()
+    path = f"/api/jobs/{job['id']}/applications"
+    initial = stage(client, job, "Application Review")["id"]
+    payload = {"candidates": [
+        {"candidate_id": ada["id"], "cv_document_id": resume["id"]},
+        {"candidate_id": grace["id"]},
+    ]}
+
+    bad = client.post(path + "/bulk-add", json={"candidates": [
+        {"candidate_id": ada["id"]}, {"candidate_id": grace["id"], "cv_document_id": resume["id"]},
+    ]})
+    assert bad.status_code == 409
+    assert client.get(path).json()["total"] == 0
+
+    added = client.post(path + "/bulk-add", json=payload)
+    assert added.status_code == 201
+    assert added.json() == {"created_count": 2, "stage_id": initial}
+    applications = client.get(path, params={"stage_id": initial}).json()["items"]
+    assert {item["candidate"]["id"] for item in applications} == {ada["id"], grace["id"]}
+    assert all([event["event_type"] for event in client.get(
+        "/api/applications/" + item["id"] + "/history"
+    ).json()] == ["created"] for item in applications)
+
+    stale = client.post(path + "/bulk-add", json={"candidates": [
+        {"candidate_id": third["id"]}, {"candidate_id": ada["id"]},
+    ]})
+    assert stale.status_code == 409
+    assert client.get(path).json()["total"] == 2
+
+    assert client.post(f"/api/jobs/{job['id']}/pause").status_code == 200
+    assert client.post(path + "/bulk-add", json={"candidates": [{"candidate_id": third["id"]}]}).status_code == 409
+
+
+def test_bulk_outcome_checks_entire_selection_and_move_history_has_no_note(app_client):
+    client, _, _ = app_client
+    job = open_job(client)
+    path = f"/api/jobs/{job['id']}/applications"
+    ids = []
+    for name in ("Alice", "Bob"):
+        candidate = client.post("/api/candidates", json={"profile": profile(name, f"{name.lower()}@example.test")}).json()
+        ids.append(client.post(path, json={"candidate_id": candidate["id"]}).json()["id"])
+    initial = stage(client, job, "Application Review")["id"]
+    screening = stage(client, job, "Screening")["id"]
+    selection = {"application_ids": ids, "expected_stage_ids": dict.fromkeys(ids, initial)}
+    assert client.post(path + "/bulk-stage", json={**selection, "stage_id": screening, "note": "extra"}).status_code == 422
+    assert client.post(path + "/bulk-stage", json={**selection, "stage_id": screening}).json()["updated_count"] == 2
+    for ident in ids:
+        event = client.get(f"/api/applications/{ident}/history").json()[0]
+        assert event["event_type"] == "moved" and event["note"] is None
+
+    outcome = {**selection, "outcome": "rejected", "reason_id": "rej-qualifications"}
+    assert client.post(path + "/bulk-outcome", json=outcome).status_code == 409
+    assert all(item["status"] == "active" for item in client.get(path).json()["items"])
+    outcome["expected_stage_ids"] = dict.fromkeys(ids, screening)
+    assert client.post(path + "/bulk-outcome", json={**outcome, "outcome": "withdrawn"}).status_code == 409
+    assert client.post(path + "/bulk-outcome", json=outcome).json() == {"updated_count": 2}
+    assert all(item["status"] == "rejected" for item in client.get(path).json()["items"])

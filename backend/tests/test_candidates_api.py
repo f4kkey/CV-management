@@ -139,3 +139,22 @@ def test_delete_candidate_with_application_is_rejected(app_client):
     assert deleted.status_code == 409
     assert "job applications" in deleted.json()["detail"]
     assert client.get(f"/api/candidates/{candidate['id']}").status_code == 200
+
+
+def test_cv_library_filters_before_pagination_and_searches_candidate_name(app_client):
+    client, _, _ = app_client
+    candidate = client.post("/api/candidates", json={"profile": profile()}).json()
+    assigned = client.post(f"/api/candidates/{candidate['id']}/documents",
+                           files={"file": ("original.txt", b"selected CV", "text/plain")}).json()
+    review = client.post("/api/extractions",
+                         files={"file": ("possible-match.txt", b"other CV", "text/plain")}).json()
+    extraction.complete_job(review["id"], profile(name="A. Lovelace"), 1, .2, .8)
+    response = client.get("/api/extractions/library", params={"status": "needs_review", "page_size": 1})
+    assert response.status_code == 200
+    assert response.json()["total"] == 1
+    assert [item["id"] for item in response.json()["items"]] == [review["id"]]
+    match = client.get("/api/extractions/library", params={"q": "Ada Lovelace"}).json()
+    assert match["total"] == 1
+    assert [item["id"] for item in match["items"]] == [assigned["id"]]
+    assert match["items"][0]["candidate_name"] == "Ada Lovelace"
+    assert client.get("/api/extractions").json()

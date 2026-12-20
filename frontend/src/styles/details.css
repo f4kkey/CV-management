@@ -4,7 +4,7 @@
 .candidate-title h1, .job-title h1 { margin: 0; font-size: 28px; }
 .candidate-title p, .job-title p { margin: 5px 0 0; color: var(--muted); font-size: 12px; }
 .job-title { align-items: flex-start; }
-.job-title .job-status { margin-bottom: 8px; }
+
 .job-title-metrics { margin-top: 10px; color: var(--muted); display: flex; gap: 16px; font-size: 10px; }
 .job-title-metrics strong { color: #293750; font-size: 12px; }
 .candidate-tabs, .job-tabs, .workspace-tabs, .pipeline-views { margin-bottom: 18px; border-bottom: 1px solid var(--line); display: flex; gap: 24px; }
@@ -49,9 +49,9 @@
 .profile-view dl { margin: 0; }
 .field { margin: 7px 0; display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 12px; font-size: 12px; line-height: 1.55; }
 .field dt { color: var(--muted); }
-.field dd { min-width: 0; margin: 0; white-space: pre-wrap; }
-.chips { display: flex; gap: 5px; flex-wrap: wrap; }
-.chips span { border-radius: 5px; padding: 4px 7px; background: #edf2fa; color: #40506a; font-size: 10px; }
+.field dd { min-width: 0; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.profile-values, .profile-description { overflow-wrap: anywhere; }
+.profile-description { margin: 0; white-space: normal; }
 .records { display: grid; gap: 8px; }
 .record { border: 1px solid #e0e6ee; border-radius: 9px; padding: 12px; background: #fbfcfe; }
 .missing { margin: 0; color: var(--subtle); font-size: 11px; }
@@ -119,3 +119,42 @@
 .job-fields { min-width: 0; margin: 0; border: 0; }
 .job-form-actions { padding-inline: 16px; }
 .page-header + .job-form { margin-bottom: 16px; }
+
+.job-title-line, .job-brief-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.job-brief-heading { justify-content: space-between; }
+.job-brief { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.job-brief > section { padding: clamp(14px, 2vw, 24px); min-width: 0; }
+.job-brief > section + section { border-top: 1px solid var(--line); }
+.job-brief h2 { margin: 0 0 10px; font-size: 17px; }
+.job-description { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.job-experience { color: var(--muted); }
+.workspace-menu { position: relative; }
+.workspace-menu summary {
+  list-style: none; cursor: pointer; display: grid; place-items: center;
+  width: 38px; min-height: 38px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--surface); color: var(--ink); font-size: 21px; line-height: 1;
+}
+.workspace-menu summary::-webkit-details-marker { display: none; }
+.workspace-menu summary:hover, .workspace-menu[open] summary { background: var(--blue-soft); }
+.workspace-menu > div {
+  position: absolute; z-index: 4; right: 0; top: calc(100% + 5px); min-width: max-content; box-shadow: var(--shadow); display: grid; gap: 3px;
+  padding: 6px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface);
+}
+.workspace-menu button { justify-content: flex-start; min-height: 38px; padding: 8px 13px; background: transparent; border: 1px solid transparent; color: var(--ink); }
+.workspace-menu button.danger-text { color: var(--red); }
+.workspace-menu button:hover:not(:disabled) { color: var(--blue-dark); background: var(--blue-soft); }
+.candidate-application-list.compact-applications > a { grid-template-columns: minmax(0, 1fr) auto; }
+.profile-sections { display: grid; gap: 14px; }
+.profile-sections > section + section { border-top: 1px solid var(--line); padding-top: 10px; }
+.profile-sections .record { border: 0; border-radius: 0; padding: 0; background: transparent; }
+.profile-sections .record + .record { border-top: 1px solid var(--line); padding-top: 8px; }
+.profile-sections h4 { margin: 0 0 5px; font-size: 13px; }
+.requirement-list .requirement-brief-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding-inline: 0; }
+.requirement-brief-row .requirement-actions { grid-column: 1 / -1; }
+.requirement-brief-row h3 { margin: 0; }
+
+.new-job-requirements { min-width: 0; margin: 0; padding: 18px; border: 0; border-top: 1px solid var(--line); }
+.new-job-requirements > header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.new-job-requirement { min-width: 0; margin: 12px 0 0; padding: 14px; border: 1px solid var(--line); border-radius: var(--radius); }
+.new-job-requirement legend { font-size: 13px; font-weight: 650; padding: 0 7px; }
+.new-job-requirement > button { margin-top: 10px; }

@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { api, jsonOptions } from '../../shared/api/api';
+import { Link, Navigate, useSearchParams } from 'react-router-dom';
+import { api } from '../../shared/api/api';
 import CandidateShell from '../../app/layout/CandidateShell';
 import Icon from '../../shared/ui/Icon';
-import JobForm, { employmentLabel } from './JobForm';
+import { employmentLabel } from './JobForm';
 
 const statuses = ['', 'draft', 'open', 'paused', 'closed', 'archived'];
 
@@ -27,16 +27,13 @@ function JobRow({ job }) {
 export default function JobListPage() {
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('');
-  const [department, setDepartment] = useState('');
-  const [location, setLocation] = useState('');
   const [sort, setSort] = useState('updated_at');
   const [page, setPage] = useState(1);
   const [data, setData] = useState({ items: [], total: 0 });
-  const [saving, setSaving] = useState(false);
-  const [showCreate, setShowCreate] = useState(false);
+  const [params] = useSearchParams();
+  const showCreate = params.get('create') === '1';
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
-  const navigate = useNavigate();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -44,41 +41,27 @@ export default function JobListPage() {
       const params = new URLSearchParams({ page: String(page), page_size: '25', sort });
       if (query.trim()) params.set('q', query.trim());
       if (status) params.set('status', status);
-      if (department.trim()) params.set('department', department.trim());
-      if (location.trim()) params.set('location', location.trim());
       setLoading(true);
       api(`/jobs?${params}`, { signal: controller.signal }).then(value => { setData(value); setError(''); })
         .catch(problem => { if (problem.name !== 'AbortError') setError(problem.message); })
         .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     }, 200);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [query, status, department, location, sort, page]);
+  }, [query, status, sort, page]);
 
-  async function createJob(payload) {
-    setSaving(true);
-    setError('');
-    try {
-      const job = await api('/jobs', jsonOptions('POST', payload));
-      navigate(`/jobs/${job.id}`);
-    } catch (problem) { setError(problem.message); }
-    finally { setSaving(false); }
-  }
+  function clearFilters() { setQuery(''); setStatus(''); setSort('updated_at'); setPage(1); }
+  const filtered = Boolean(query || status || sort !== 'updated_at');
 
-  function clearFilters() { setQuery(''); setStatus(''); setDepartment(''); setLocation(''); setSort('updated_at'); setPage(1); }
-  const filtered = Boolean(query || status || department || location || sort !== 'updated_at');
-
+  if (showCreate) return <Navigate to="/jobs/new" replace />;
   return <CandidateShell>
     <header className="page-header">
       <h1>Jobs</h1>
 
-      {!showCreate && <button onClick={() => setShowCreate(true)}><Icon name="plus" />Create job</button>}
+      <Link className="button" to="/jobs/new"><Icon name="plus" />Create job</Link>
     </header>
-    {showCreate && <JobForm onSave={createJob} onCancel={() => setShowCreate(false)} saving={saving} />}
-    <section className="filter-bar job-filters" aria-label="Job filters">
+    <section className="directory-filters job-directory-filters" aria-label="Job filters">
       <label className="search-control"><Icon name="search" /><span className="sr-only">Search jobs</span><input placeholder="Search title, department or description" value={query} onChange={event => { setQuery(event.target.value); setPage(1); }} /></label>
       <label><span>Status</span><select value={status} onChange={event => { setStatus(event.target.value); setPage(1); }}>{statuses.map(value => <option key={value} value={value}>{value ? value[0].toUpperCase() + value.slice(1) : 'Active statuses'}</option>)}</select></label>
-      <label><span>Department</span><input placeholder="Any department" value={department} onChange={event => { setDepartment(event.target.value); setPage(1); }} /></label>
-      <label><span>Location</span><input placeholder="Any location" value={location} onChange={event => { setLocation(event.target.value); setPage(1); }} /></label>
       <label><span>Sort</span><select value={sort} onChange={event => { setSort(event.target.value); setPage(1); }}><option value="updated_at">Recently updated</option><option value="created_at">Recently created</option><option value="title">Title</option><option value="status">Status</option></select></label>
       {filtered && <button className="filter-clear" type="button" onClick={clearFilters}>Clear</button>}
     </section>

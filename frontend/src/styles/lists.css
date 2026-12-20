@@ -2,7 +2,7 @@
 .filter-bar { margin-bottom: 12px; border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; background: white; display: grid; grid-template-columns: minmax(220px, 2fr) repeat(4, minmax(130px, 1fr)) auto; align-items: end; gap: 10px; }
 .candidate-filters { grid-template-columns: minmax(220px, 2fr) repeat(3, minmax(130px, 1fr)) auto; }
 .filter-bar label { min-width: 0; display: grid; gap: 5px; }
-.filter-bar .search-control { position: relative; display: block; }
+.search-control { position: relative; display: block; }
 .search-control svg { position: absolute; left: 12px; top: 11px; color: #7d899b; pointer-events: none; }
 .search-control input { padding-left: 38px; }
 .filter-clear { height: 40px; align-self: end; }
@@ -58,3 +58,32 @@
 .job-row-meta small { color: var(--subtle); font-size: 8px; }
 .job-row-actions { display: flex; gap: 7px; }
 
+
+.directory-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; }
+.job-directory-filters { align-items: flex-end; }
+.directory-filters .search-control { flex: 1 1 210px; max-width: 460px; }
+.directory-filters select { max-width: 100%; }
+.directory-filters > label { min-width: 0; }
+.directory-table { min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.directory-row.candidate-row, .directory-table-head {
+  display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.2fr) minmax(0, .8fr) minmax(92px, .7fr); align-items: center; gap: 12px;
+  padding: 12px 16px; color: var(--ink); overflow-wrap: anywhere;
+}
+.directory-table-head { background: var(--background, #f4f6fa); font-weight: 700; }
+.directory-row.candidate-row[aria-current="true"] { background: var(--blue-soft); }
+.directory-row small { display: block; color: var(--muted); margin-top: 4px; }
+.directory-empty { padding: 10px 16px; }
+.candidate-title.candidate-title-compact { gap: 10px; grid-template-columns: minmax(0, 1fr) auto; }
+.candidate-title-compact h1 { overflow-wrap: anywhere; }
+.candidate-contacts { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; overflow-wrap: anywhere; }
+.compact-applications > a { grid-template-columns: minmax(0, 1fr) auto; }
+.compact-applications > a > span:last-child { color: var(--blue-dark); font-size: 12px; }
+.intake-existing { margin-left: auto; }
+@media (max-width: 680px) {
+  .directory-row.candidate-row, .directory-table-head {
+    grid-template-columns: minmax(0, 1fr) minmax(80px, .55fr);
+  }
+  .directory-row > .directory-contact, .directory-row > .directory-location,
+  .directory-table-head > :nth-child(2), .directory-table-head > :nth-child(3) { display: none; }
+  .directory-row.candidate-row > :last-child { display: block; }
+}

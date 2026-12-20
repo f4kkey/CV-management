@@ -68,7 +68,7 @@ def ensure_editable(job: Job) -> None:
 
 
 def create_job(db: Session, payload: JobCreate) -> Job:
-    job = Job(**payload.model_dump(), status="draft")
+    job = Job(**payload.model_dump(exclude={"requirements"}), status="draft")
     db.add(job)
     db.flush()
     for position, (name, kind, is_initial) in enumerate(DEFAULT_STAGES):
@@ -83,6 +83,8 @@ def create_job(db: Session, payload: JobCreate) -> Job:
                 active=True,
             )
         )
+    for requirement in payload.requirements:
+        create_requirement(db, job, requirement)
     db.flush()
     return job
 

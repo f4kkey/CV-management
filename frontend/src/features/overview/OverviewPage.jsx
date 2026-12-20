@@ -1,84 +1,62 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api } from '../../shared/api/api';
+import { useApiRead } from '../../shared/api/useApiRead';
 import CandidateShell from '../../app/layout/CandidateShell';
 import Icon from '../../shared/ui/Icon';
 
-function StageStrip({ stages }) {
-  stages = stages || [];
-  const total = stages.reduce((sum, stage) => sum + stage.count, 0);
-  return <div className="stage-strip" aria-label={total ? `${total} active applications by stage` : 'No active applications'}>
-    {stages.map((stage, index) => <span key={stage.id} style={{ '--stage-width': `${total ? Math.max(5, stage.count / total * 100) : 100 / Math.max(1, stages.length)}%`, '--stage-index': index }} title={`${stage.name}: ${stage.count}`} />)}
-  </div>;
-}
-
-function formatRelative(value) {
-  const days = Math.max(0, Math.floor((Date.now() - new Date(value).getTime()) / 86400000));
-  return days === 0 ? 'Today' : days === 1 ? 'Yesterday' : `${days} days ago`;
+function RequestStatus({ result, onRetry, label }) {
+  if (!result) return <p className="overview-message" role="status">Loading {label}…</p>;
+  if (result.error) return <p className="overview-message error" role="alert">{result.error.message}{' '}
+    <button className="text-button" onClick={onRetry}>Retry</button></p>;
+  return null;
 }
 
 export default function OverviewPage() {
-  const [data, setData] = useState({ jobs: [], candidates: 0, applications: [], extractions: [] });
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    let active = true;
-    Promise.all([
-      api('/jobs?page_size=100&sort=updated_at'),
-      api('/candidates?page_size=1'),
-      api('/applications?status=active&page_size=8&sort=stage_changed_at'),
-      api('/extractions'),
-    ]).then(([jobs, candidates, applications, extractions]) => {
-      if (active) setData({ jobs: jobs.items, candidates: candidates.total, applications: applications.items, extractions });
-    }).catch(problem => { if (active) setError(problem.message); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, []);
-
-  const openJobs = useMemo(() => data.jobs.filter(job => job.status === 'open'), [data.jobs]);
-  const activeApplications = data.jobs.reduce((sum, job) => sum + (job.active_application_count || 0), 0);
-  const reviews = data.extractions.filter(item => item.candidate_match_status === 'needs_review').length;
+  const [revision, setRevision] = useState(0);
+  const queue = useApiRead('/overview', revision);
+  const latest = useApiRead('/applications?status=active&page_size=8&sort=stage_changed_at', revision);
+  const retry = () => setRevision(value => value + 1);
 
   return <CandidateShell>
-    <header className="page-header overview-header">
-      <div><h1>Overview</h1><p>Hiring work that needs attention across active jobs.</p></div>
-      <div className="page-actions"><Link className="button secondary" to="/jobs">Create job</Link><Link className="button" to="/extract"><Icon name="upload" />Import CV</Link></div>
+    <header className="page-header">
+      <h1>Overview</h1>
+      <div className="page-actions">
+        <Link className="button secondary" to="/jobs/new">Create job</Link>
+        <Link className="button" to="/extract"><Icon name="upload" />Import CV</Link>
+      </div>
     </header>
-    {error && <div className="error" role="alert">{error}</div>}
-    <section className="overview-status" aria-label="Recruiting status">
-      <div><strong>{openJobs.length}</strong><span>Open jobs</span><small>{data.jobs.filter(job => job.status === 'draft').length} drafts</small></div>
-      <div><strong>{activeApplications}</strong><span>Active applications</span><small>Across all open roles</small></div>
-      <div><strong>{data.candidates}</strong><span>Candidates</span><small>Searchable profiles</small></div>
-      <div className={reviews ? 'needs-attention' : ''}><strong>{reviews}</strong><span>Identity reviews</span><small>{reviews ? 'Confirmation required' : 'No pending matches'}</small></div>
-    </section>
-
-    {loading ? <div className="page-loading">Loading recruiting workspace…</div> : <div className="overview-grid">
-      <section className="workspace-section jobs-progress">
-        <div className="section-heading"><div><h2>Jobs in progress</h2><p>Active candidates by hiring stage.</p></div><Link to="/jobs">View all jobs <Icon name="arrow" size={15} /></Link></div>
-        <div className="overview-job-list">
-          {openJobs.slice(0, 6).map(job => <Link to={`/pipeline?job=${job.id}`} key={job.id}>
-            <div className="job-progress-title"><span><strong>{job.title}</strong><small>{[job.department, job.location].filter(Boolean).join(' · ') || 'Details not set'}</small></span><b>{job.active_application_count || 0}</b></div>
-            <StageStrip stages={job.stage_counts} />
-            <div className="stage-legend">{(job.stage_counts || []).filter(stage => stage.count).map(stage => <span key={stage.id}>{stage.name} <b>{stage.count}</b></span>)}{!job.active_application_count && <span>No active applications</span>}</div>
-          </Link>)}
-          {!openJobs.length && <div className="inline-empty"><h3>No open jobs</h3><p>Open a job with requirements to start its hiring pipeline.</p><Link className="button" to="/jobs">Go to jobs</Link></div>}
-        </div>
+    <div className="overview-work">
+      <section className="workspace-section">
+        <header className="section-heading"><h2>Needs attention</h2></header>
+        <RequestStatus result={queue} onRetry={retry} label="recruiting queues" />
+        {queue?.data?.intake.map(item => <div key={item.job_id} className="overview-task">
+          <div><strong>{item.title}</strong><p>{item.count} in {item.stage_name}</p></div>
+          <Link className="button compact" to={'/pipeline?' + new URLSearchParams({
+            job: item.job_id, stage: item.stage_id,
+          })} aria-label={'Review applications for ' + item.title}>Review applications</Link>
+        </div>)}
+        {!!queue?.data?.identity_reviews && <div className="overview-task">
+          <div><strong>CV identity review</strong><p>{queue.data.identity_reviews} {queue.data.identity_reviews === 1 ? 'CV needs' : 'CVs need'} confirmation</p></div>
+          <Link className="button compact" to="/cvs?status=needs_review">Resolve matches</Link>
+        </div>}
+        {queue?.data && !queue.data.intake.length && !queue.data.identity_reviews &&
+          <p className="overview-message">No applications at the first step and no CV matches to confirm.</p>}
       </section>
-
-      <aside className="workspace-section activity-panel">
-        <div className="section-heading"><div><h2>Recent movement</h2><p>Latest active applications.</p></div><Link to="/pipeline">Open pipeline <Icon name="arrow" size={15} /></Link></div>
-        <div className="activity-list">
-          {data.applications.map(application => <Link to={'/pipeline?' + new URLSearchParams({
-            job: application.job.id, stage: application.current_stage.id, application: application.id,
-          })} key={application.id}>
-            <span className="avatar compact-avatar">{(application.candidate.full_name || '?')[0].toUpperCase()}</span>
-            <span><strong>{application.candidate.full_name || 'Unnamed candidate'}</strong><small>{application.job.title}</small></span>
-            <span className="activity-stage"><b>{application.current_stage.name}</b><small>{formatRelative(application.stage_changed_at)}</small></span>
-          </Link>)}
-          {!data.applications.length && <div className="inline-empty compact-empty"><h3>No active applications</h3><p>Add a candidate from an open job pipeline.</p></div>}
-        </div>
-      </aside>
-    </div>}
+      <section className="workspace-section">
+        <header className="section-heading"><h2>Recently updated applications</h2></header>
+        <RequestStatus result={latest} onRetry={retry} label="recent applications" />
+        {!!latest?.data?.items.length && <div className="overview-table">
+          <div className="overview-application overview-table-head"><span>Candidate</span><span>Job</span><span>Current stage</span><span>Stage updated</span></div>
+          {latest.data.items.map(application => <div key={application.id} className="overview-application">
+            <Link to={'/pipeline?' + new URLSearchParams({
+              job: application.job.id, stage: application.current_stage.id, application: application.id,
+            })}>{application.candidate.full_name || application.candidate.primary_email || 'Unnamed candidate'}</Link>
+            <span>{application.job.title}</span><span>{application.current_stage.name}</span>
+            <time dateTime={application.stage_changed_at}>{new Date(application.stage_changed_at).toLocaleString()}</time>
+          </div>)}
+        </div>}
+        {latest?.data?.items.length === 0 && <p className="overview-message">No active applications.</p>}
+      </section>
+    </div>
   </CandidateShell>;
 }

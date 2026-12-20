@@ -10,7 +10,7 @@ from threading import Lock
 from thesis_backend.config import settings
 from thesis_backend.services.document_reader import extract_document
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session, selectinload
 
 from thesis_backend.models import Candidate, CVDocument, ExtractionJob
@@ -54,6 +54,7 @@ def job_to_dict(job: ExtractionJob) -> dict:
         "status": job.status,
         "source_url": f"/api/extractions/{job.id}/original",
         "candidate_id": document.candidate_id,
+        "candidate_name": document.candidate.full_name if document.candidate else None,
         "candidate_match_status": document.candidate_match_status,
         "candidate_match_ids": document.candidate_match_ids,
     }
@@ -186,6 +187,52 @@ def list_jobs() -> list[dict]:
         ).all()
 
         return [job_to_dict(job) for job in jobs]
+
+
+def library_page(
+    db: Session, q: str | None, status: str | None, page: int, page_size: int,
+) -> dict:
+    latest_id = (
+        select(ExtractionJob.id)
+        .where(ExtractionJob.document_id == CVDocument.id)
+        .order_by(ExtractionJob.created_at.desc(), ExtractionJob.id.desc())
+        .limit(1)
+        .correlate(CVDocument)
+        .scalar_subquery()
+    )
+    files = (
+        select(
+            ExtractionJob.id,
+            CVDocument.filename,
+            CVDocument.candidate_id,
+            Candidate.full_name.label("candidate_name"),
+            CVDocument.candidate_match_status,
+            ExtractionJob.status,
+        )
+        .select_from(CVDocument)
+        .join(ExtractionJob, ExtractionJob.id == latest_id)
+        .outerjoin(Candidate, Candidate.id == CVDocument.candidate_id)
+    )
+    if q and q.strip():
+        pattern = f"%{q.strip()}%"
+        files = files.where(or_(
+            CVDocument.filename.ilike(pattern),
+            Candidate.full_name.ilike(pattern),
+            Candidate.primary_email.ilike(pattern),
+        ))
+    if status == "needs_review":
+        files = files.where(CVDocument.candidate_match_status == "needs_review")
+    elif status == "failed":
+        files = files.where(ExtractionJob.status == "failed")
+    elif status == "processing":
+        files = files.where(ExtractionJob.status.in_(ACTIVE_STATUSES))
+    total = db.scalar(select(func.count()).select_from(files.subquery())) or 0
+    items = db.execute(
+        files.order_by(CVDocument.created_at.desc(), CVDocument.id)
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    ).mappings()
+    return {"items": [dict(item) for item in items], "total": total, "page": page, "page_size": page_size}
 
 
 def remove_job(ident: str, delete_document: bool = False) -> None:

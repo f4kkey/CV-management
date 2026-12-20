@@ -329,3 +329,49 @@ def test_requirement_migration_preserves_description_and_required(database_path)
         )).one()
         assert tuple(requirement) == ("req", "job", "Python", "Build APIs", 1, 2)
     engine.dispose()
+
+
+def test_reader_object_key_migration_preserves_files_and_blocks_legacy_references(database_path):
+    config = alembic_config(database_path)
+    previous = "0014_remove_application_priority"
+    command.upgrade(config, previous)
+    engine = create_engine(f"sqlite:///{database_path.as_posix()}")
+    with engine.begin() as connection:
+        connection.execute(text("""
+            INSERT INTO cv_documents (
+                id, filename, object_key, content_type, file_size, profile,
+                candidate_match_status, candidate_match_ids, reader_object_key, created_at, updated_at
+            ) VALUES (
+                'cv', 'resume.pdf', 'originals/cv.pdf', 'application/pdf', 42, :profile,
+                'unassigned', '[]', 'reader/cv.json', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+            )
+        """), {"profile": json.dumps({"summary": "Reviewed CV"})})
+        connection.execute(text("""
+            INSERT INTO extraction_jobs (id, document_id, status, created_at, updated_at)
+            VALUES ('extract', 'cv', 'complete', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        """))
+
+    with pytest.raises(RuntimeError, match="CV reader artifacts are still referenced"):
+        command.upgrade(config, "head")
+    with engine.begin() as connection:
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == previous
+        assert connection.scalar(text("SELECT reader_object_key FROM cv_documents")) == "reader/cv.json"
+        connection.execute(text("UPDATE cv_documents SET reader_object_key = NULL WHERE id = 'cv'"))
+
+    command.upgrade(config, "head")
+    assert "reader_object_key" not in {item["name"] for item in inspect(engine).get_columns("cv_documents")}
+    with engine.connect() as connection:
+        document = connection.execute(text("SELECT object_key, profile FROM cv_documents")).one()
+        assert document.object_key == "originals/cv.pdf"
+        assert json.loads(document.profile) == {"summary": "Reviewed CV"}
+        assert connection.scalar(text("""
+            SELECT d.filename FROM extraction_jobs AS e
+            JOIN cv_documents AS d ON d.id = e.document_id WHERE e.id = 'extract'
+        """)) == "resume.pdf"
+
+    command.downgrade(config, previous)
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT object_key, reader_object_key FROM cv_documents")).one() == (
+            "originals/cv.pdf", None,
+        )
+    engine.dispose()

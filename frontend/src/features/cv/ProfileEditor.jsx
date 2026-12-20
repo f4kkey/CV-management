@@ -43,7 +43,7 @@ function RecordList({ name, value, onChange, compact }) {
       <div className="form-grid">
         {fields[name].map(field => <TextField key={field} name={field} value={record[field]} onChange={next => update(index, field, next || null)} multiline={field === 'description'} />)}
         {name === 'work_experience' && <label className="check-field"><input type="checkbox" checked={!!record.is_current} onChange={event => update(index, 'is_current', event.target.checked)} /> Current position</label>}
-        {name === 'work_experience' && <ListField name="description" multiline value={(record.description || []).join('\n')} onChange={next => update(index, 'description', next)} />}
+        {name === 'work_experience' && <ListField name="description" multiline value={(record.description || []).join(' ')} onChange={next => update(index, 'description', next)} />}
         {name === 'projects' && <ListField name="technologies" value={(record.technologies || []).join(', ')} onChange={next => update(index, 'technologies', next)} />}
       </div>
       <button type="button" className="danger-text" onClick={() => onChange(records.filter((_, position) => position !== index))}>Remove</button>
@@ -64,25 +64,43 @@ export default function ProfileEditor({ profile, onChange, onSave, onCancel, sav
   const personal = profile.personal_information || {};
   const setProfile = (key, value) => onChange({ ...profile, [key]: value });
   const setPersonal = (key, value) => setProfile('personal_information', { ...personal, [key]: value });
+  const contact = <>
+    <ListField name="phones" value={(personal.phones || []).join(', ')} onChange={value => setPersonal('phones', value)} />
+    <TextField name="linkedin_url" value={personal.linkedin_url} onChange={value => setPersonal('linkedin_url', value || null)} />
+    <TextField name="portfolio_url" value={personal.portfolio_url} onChange={value => setPersonal('portfolio_url', value || null)} />
+  </>;
+  const additional = <>
+    <TextField name="summary" multiline value={profile.summary} onChange={value => setProfile('summary', value || null)} />
+    <ListField name="languages" value={(profile.languages || []).map(item => `${item.name}${item.proficiency ? ` | ${item.proficiency}` : ''}`).join(', ')} onChange={value => setProfile('languages', value.map(item => {
+      const [name, proficiency] = item.split('|').map(part => part.trim());
+      return { name, proficiency: proficiency || null };
+    }).filter(item => item.name))} />
+    <ListField name="awards" value={(profile.awards || []).join(', ')} onChange={value => setProfile('awards', value)} />
+  </>;
+  const skills = <ListField name="skills" value={(profile.skills || []).map(item => item.raw_name).join(', ')}
+    onChange={value => setProfile('skills', value.map(raw_name => ({ raw_name, normalized_name: null })))} />;
   return <form id={formId} className="profile-editor" onSubmit={event => { event.preventDefault(); onSave(); }}>
     <fieldset className="profile-editor-fields" disabled={saving}>
       <section className="editor-group">
-        <h3>Personal information</h3>
+        {!compact && <h3>Personal information</h3>}
         <div className="form-grid">
           <TextField name="full_name" value={personal.full_name} onChange={value => setPersonal('full_name', value || null)} />
-          <TextField name="location" value={personal.location} onChange={value => setPersonal('location', value || null)} />
           <ListField name="emails" value={(personal.emails || []).join(', ')} onChange={value => setPersonal('emails', value)} />
-          <ListField name="phones" value={(personal.phones || []).join(', ')} onChange={value => setPersonal('phones', value)} />
-          <TextField name="linkedin_url" value={personal.linkedin_url} onChange={value => setPersonal('linkedin_url', value || null)} />
-          <TextField name="portfolio_url" value={personal.portfolio_url} onChange={value => setPersonal('portfolio_url', value || null)} />
+          <TextField name="location" value={personal.location} onChange={value => setPersonal('location', value || null)} />
+          {!compact && contact}
         </div>
       </section>
-      <section className="editor-group">
-        <TextField name="summary" multiline value={profile.summary} onChange={value => setProfile('summary', value || null)} />
-        <ListField name="skills" value={(profile.skills || []).map(item => item.raw_name).join(', ')} onChange={value => setProfile('skills', value.map(raw_name => ({ raw_name, normalized_name: null })))} />
-        <ListField name="languages" value={(profile.languages || []).map(item => `${item.name}${item.proficiency ? ` | ${item.proficiency}` : ''}`).join(', ')} onChange={value => setProfile('languages', value.map(item => { const [name, proficiency] = item.split('|').map(part => part.trim()); return { name, proficiency: proficiency || null }; }).filter(item => item.name))} />
-        <ListField name="awards" value={(profile.awards || []).join(', ')} onChange={value => setProfile('awards', value)} />
-      </section>
+      {compact ? <>
+        <details className="import-editor-section"><summary>Contact and links<Icon name="chevronDown" size={16} /></summary>
+          <div className="editor-group"><div className="form-grid">{contact}</div></div>
+        </details>
+        <details className="import-editor-section"><summary>Skills<Icon name="chevronDown" size={16} /></summary>
+          <div className="editor-group">{skills}</div>
+        </details>
+        <details className="import-editor-section"><summary>Additional details<Icon name="chevronDown" size={16} /></summary>
+          <div className="editor-group">{additional}</div>
+        </details>
+      </> : <section className="editor-group">{skills}{additional}</section>}
       {Object.keys(fields).map(name => <RecordList key={name} name={name} compact={compact} value={profile[name]} onChange={value => setProfile(name, value)} />)}
     </fieldset>
     {!compact && <div className="editor-actions"><button type="button" className="secondary" onClick={onCancel}>Cancel</button><button disabled={saving}>{saving ? 'Saving...' : 'Save profile'}</button></div>}

@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from thesis_backend.database.session import get_db
 from thesis_backend.models import Candidate, Job
 from thesis_backend.schemas.domain import (
+    ApplicationBulkOutcome,
     ApplicationBulkStageChange,
     ApplicationCreate,
     ApplicationHire,
@@ -18,6 +19,7 @@ from thesis_backend.schemas.domain import (
     ApplicationStageHistoryRead,
     ApplicationUpdate,
     DispositionReasonRead,
+    JobApplicationBulkCreate,
     JobApplicationCreate,
     ManualJobApplicationCreate,
 )
@@ -139,6 +141,15 @@ def list_all_applications(
     )
 
 
+@job_router.post("/{job_id}/applications/bulk-add", status_code=201)
+def bulk_add_candidates(
+    job_id: str, payload: JobApplicationBulkCreate, db: Session = Depends(get_db),
+):
+    return commit_or_error(
+        db, lambda: application_service.bulk_create_applications(db, job_id, payload.candidates),
+    )
+
+
 @job_router.post("/{job_id}/applications/bulk-stage", response_model=dict[str, int])
 def bulk_change_stage(
     job_id: str, payload: ApplicationBulkStageChange, db: Session = Depends(get_db),
@@ -148,7 +159,24 @@ def bulk_change_stage(
             db,
             lambda: application_service.bulk_change_stage(
                 db, job_id, payload.application_ids, payload.stage_id,
-                payload.expected_stage_ids, payload.note,
+                payload.expected_stage_ids,
+            ),
+        )
+    except application_service.ApplicationNotFoundError as error:
+        db.rollback()
+        raise HTTPException(404, "A selected application no longer exists.") from error
+
+
+@job_router.post("/{job_id}/applications/bulk-outcome", response_model=dict[str, int])
+def bulk_complete_applications(
+    job_id: str, payload: ApplicationBulkOutcome, db: Session = Depends(get_db),
+):
+    try:
+        return commit_or_error(
+            db,
+            lambda: application_service.bulk_complete_applications(
+                db, job_id, payload.application_ids, payload.expected_stage_ids,
+                payload.outcome, payload.reason_id,
             ),
         )
     except application_service.ApplicationNotFoundError as error:
@@ -207,7 +235,7 @@ def change_stage(
     commit_or_error(
         db,
         lambda: application_service.change_stage(
-            db, application, payload.stage_id, payload.note,
+            db, application, payload.stage_id,
             expected_stage_id=payload.expected_stage_id, next_only=payload.next_only,
         ),
     )

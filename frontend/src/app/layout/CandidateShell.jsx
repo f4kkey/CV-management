@@ -27,12 +27,9 @@ export default function CandidateShell({ children }) {
       <Link className="brand" to={manager ? '/review' : '/'}><span>CV</span><strong>CV Management</strong></Link>
       <nav aria-label="Main navigation" onClick={() => setNavigationOpen(false)}>
         {manager ? <NavLink className="nav-link" to="/review"><Icon name="jobs" />Assigned jobs</NavLink> : <>
-        <span className="nav-label">Workspace</span>
         <NavLink className="nav-link" end to="/"><Icon name="overview" />Overview</NavLink>
-        <NavLink className="nav-link" to="/pipeline"><Icon name="pipeline" />Pipeline</NavLink>
+        <NavLink className={location.pathname === '/pipeline' ? 'nav-link active' : 'nav-link'} to="/jobs"><Icon name="jobs" />Jobs</NavLink>
         <NavLink className="nav-link" to="/candidates"><Icon name="candidates" />Candidates</NavLink>
-        <NavLink className="nav-link" to="/jobs"><Icon name="jobs" />Jobs</NavLink>
-        <span className="nav-label nav-label-library">Documents</span>
         <NavLink className="nav-link" to="/cvs"><Icon name="library" />CV library</NavLink>
         <NavLink className="nav-link" to="/extract"><Icon name="upload" />Import CV</NavLink>
         {session?.user.role === 'administrator' &&
@@ -40,7 +37,7 @@ export default function CandidateShell({ children }) {
         </>}
       </nav>
       {session && <div className="sidebar-session">
-        <span title={session.user.username}>{session.user.username}</span>
+        <span title={session.user.username}>Welcome {session.user.username}</span>
         <button className="secondary" type="button" onClick={session.logout} disabled={session.signingOut}>{session.signingOut ? 'Signing out…' : 'Sign out'}</button>
       </div>}
     </aside>

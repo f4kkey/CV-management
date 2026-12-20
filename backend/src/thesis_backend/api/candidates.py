@@ -84,12 +84,17 @@ def list_candidates(
     skill: str | None = None,
     location: str | None = None,
     archived: bool = False,
+    job_id: str | None = None,
+    stage_id: str | None = None,
+    for_job_id: str | None = None,
     sort: Literal["updated_at", "created_at", "full_name", "current_position"] = "updated_at",
     direction: Literal["asc", "desc"] = "desc",
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=100),
     db: Session = Depends(get_db),
 ):
+    if stage_id and not job_id:
+        raise HTTPException(422, "Choose a job to filter by stage.")
     items, total = candidate_service.list_candidates(
         db,
         q=q,
@@ -100,9 +105,12 @@ def list_candidates(
         direction=direction,
         page=page,
         page_size=page_size,
+        job_id=job_id,
+        stage_id=stage_id,
+        for_job_id=for_job_id,
     )
     return {
-        "items": [candidate_service.candidate_summary(item) for item in items],
+        "items": [candidate_service.candidate_summary(item, job_id or for_job_id) for item in items],
         "page": page,
         "page_size": page_size,
         "total": total,

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import Icon from '../../../shared/ui/Icon';
 import { api } from '../../../shared/api/api';
+import { Fields, hidden, present } from '../ProfileFields';
 
 const labels = {
   personal_information: 'Personal information', full_name: 'Full name', emails: 'Email',
@@ -13,12 +14,6 @@ const labels = {
   expiration_date: 'Expires', is_current: 'Current position',
 };
 const label = key => labels[key] || key.replaceAll('_', ' ').replace(/^./, c => c.toUpperCase());
-const hidden = new Set(['schema_version', 'evidence', 'normalized_name', 'extraction_warnings']);
-const present = value => value !== null && value !== undefined && value !== '' &&
-  (Array.isArray(value) ? value.some(present) : typeof value === 'object'
-    ? Object.entries(value).some(([key, item]) => !hidden.has(key) && present(item))
-    : value !== false);
-
 const itemTemplates = {
   skills: { raw_name: '', normalized_name: null },
   work_experience: { job_title: null, company: null, location: null, start_date: null, end_date: null, is_current: false, description: [], evidence: null },
@@ -36,25 +31,11 @@ export const duration = seconds => {
 };
 const multiline = new Set(['summary', 'description']);
 
-function Fields({ value }) {
-  if (Array.isArray(value)) {
-    if (!value.length) return <p className="missing">Not provided</p>;
-    if (value.every(item => item && typeof item === 'object' && item.raw_name)) {
-      return <div className="chips">{value.map((item, index) => <span key={index}>{item.raw_name}</span>)}</div>;
-    }
-    if (value.every(item => typeof item !== 'object')) {
-      return <div className="chips">{value.map((item, index) => <span key={index}>{String(item)}</span>)}</div>;
-    }
-    return <div className="records">{value.map((item, index) => <div className="record" key={index}><Fields value={item} /></div>)}</div>;
-  }
-  if (value && typeof value === 'object') {
-    return <dl>{Object.entries(value).filter(([key, item]) => !hidden.has(key) && present(item)).map(([key, item]) =>
-      <div className="field" key={key}><dt>{label(key)}</dt><dd><Fields value={item} /></dd></div>)}</dl>;
-  }
-  return <span>{typeof value === 'boolean' ? (value ? 'Yes' : 'No') : String(value ?? 'Not provided')}</span>;
-}
-
 function Editor({ value, onChange, fieldKey, sectionKey }) {
+  if (fieldKey === 'description' && Array.isArray(value)) {
+    return <textarea rows={4} aria-label={label(fieldKey)} value={value.join(' ')}
+      onChange={event => onChange(event.target.value ? [event.target.value] : [])} />;
+  }
   if (Array.isArray(value)) {
     const rootTemplate = fieldKey === sectionKey ? itemTemplates[sectionKey] : null;
     const objectList = Boolean(rootTemplate) || value.some(item => item && typeof item === 'object');
@@ -140,6 +121,7 @@ function CandidateMatches({ job, onAssign, onCreateCandidate }) {
 }
 
 export default function CvResults({ job, busy, onDownload, onSave, onAssign, onCreateCandidate }) {
+  const [reviewing, setReviewing] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -153,16 +135,29 @@ export default function CvResults({ job, busy, onDownload, onSave, onAssign, onC
 
   const cvProfile = job?.document_profile === undefined ? job?.profile : job.document_profile;
   const shownProfile = editing ? draft : cvProfile;
-  if (!job || (!cvProfile && !job.candidate_id)) {
-    return <div className="empty">
-      <h3>{busy ? 'Reading CV…' : job?.status === 'failed' ? 'Extraction failed' : 'No results'}</h3>
-      {job?.error && <p>{job.error}</p>}
-    </div>;
-  }
+  if (!job) return null;
+
+  const sections = Object.entries(shownProfile || {}).filter(([key, value]) => !hidden.has(key) && (editing || present(value))).map(([key, value]) =>
+      <section className="result-section" key={key}>
+        <h3>{label(key)}{Array.isArray(value) && <span className="count">{value.length}</span>}</h3>
+        {editing
+          ? <Editor value={draft[key]} fieldKey={key} sectionKey={key} onChange={next => setDraft(current => ({ ...current, [key]: next }))} />
+          : present(value) ? <Fields value={value} fieldKey={key} label={label} /> : <p className="missing">Not provided / not extracted</p>}
+      </section>);
 
   return <>
+    {busy && <p role="status">Processing CV…</p>}
+    {job.status === 'failed' && <div className="error" role="alert">
+      <strong>Extraction failed.</strong>{job.error && ' ' + job.error}
+    </div>}
+    {job.candidate_match_status === 'needs_review' && <div className="library-match-action">
+      <p>Candidate match needs confirmation.</p>
+      <button type="button" aria-expanded={reviewing} onClick={() => setReviewing(value => !value)}>
+        {reviewing ? 'Close candidate match review' : 'Review candidate match'}
+      </button>
+      {reviewing && <CandidateMatches job={job} onAssign={onAssign} onCreateCandidate={onCreateCandidate} />}
+    </div>}
     <div className="result-actions">
-      <div className="result-meta"><Status value={job.status} />{job.seconds != null && <span>Extraction time <strong>{duration(job.seconds)}</strong></span>}</div>
       <div className="edit-actions">
         {editing ? <>
           <button className="secondary compact" type="button" disabled={saving} onClick={() => { setEditing(false); setDraft(null); setMessage(''); }}>Cancel</button>
@@ -182,21 +177,22 @@ export default function CvResults({ job, busy, onDownload, onSave, onAssign, onC
           }}>{saving ? 'Saving…' : 'Save changes'}</button>
         </> : <>
           {job.candidate_id && job.profile && <button className="text-button" type="button" onClick={() => { setDraft(clone(job.profile)); setEditing(true); setMessage(''); }}>Edit candidate profile</button>}
-          {cvProfile && <button className="text-button" type="button" onClick={onDownload}>Export JSON <Icon name="download" size={14} /></button>}
         </>}
       </div>
     </div>
-    {job.candidate_match_status === 'needs_review' && <CandidateMatches job={job} onAssign={onAssign} onCreateCandidate={onCreateCandidate} />}
-    {job.candidate_id && <Link className="candidate-result-link" to={`/candidates/${job.candidate_id}`}>Open candidate profile</Link>}
+    {job.candidate_id && <Link className="candidate-result-link" to={`/candidates/${job.candidate_id}`}>{job.candidate_name || 'Open candidate profile'}</Link>}
     {message && <p className={message === 'Saved' ? 'save-message' : 'save-message save-error'} role="status">{message}</p>}
     {editing && <h3>Candidate profile</h3>}
-    {!shownProfile && <p className="missing">No structured details saved for this CV.</p>}
-    {Object.entries(shownProfile || {}).filter(([key, value]) => !hidden.has(key) && (editing || present(value))).map(([key, value]) =>
-      <section className="result-section" key={key}>
-        <h3>{label(key)}{Array.isArray(value) && <span className="count">{value.length}</span>}</h3>
-        {editing
-          ? <Editor value={draft[key]} fieldKey={key} sectionKey={key} onChange={next => setDraft(current => ({ ...current, [key]: next }))} />
-          : present(value) ? <Fields value={value} /> : <p className="missing">Not provided / not extracted</p>}
-      </section>)}
+    {!shownProfile && !busy && job.status !== 'failed' && <p className="missing">No structured details saved for this CV.</p>}
+    {job.candidate_match_status === 'needs_review' && sections.length > 0
+      ? <details className="library-technical"><summary>Extracted details</summary>{sections}</details>
+      : sections}
+    <details className="library-technical">
+      <summary>Technical details</summary>
+      <div className="result-meta"><Status value={job.status} />
+        {job.seconds != null && <span>Extraction time <strong>{duration(job.seconds)}</strong></span>}
+      </div>
+      {cvProfile && <button className="text-button" type="button" onClick={onDownload}>Export JSON <Icon name="download" size={14} /></button>}
+    </details>
   </>;
 }

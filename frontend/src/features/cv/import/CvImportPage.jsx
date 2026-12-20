@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, jsonOptions } from '../../../shared/api/api';
+import { useApiRead } from '../../../shared/api/useApiRead';
 import CandidateShell from '../../../app/layout/CandidateShell';
 import Icon from '../../../shared/ui/Icon';
 import PdfPreview from '../preview/PdfPreview';
@@ -32,14 +33,45 @@ function withSuggestions(draft, suggestions) {
   return result;
 }
 
+function CandidateLinkField({ choice, onChoose, disabled }) {
+  const [query, setQuery] = useState('');
+  const [search, setSearch] = useState('');
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(query), 200);
+    return () => clearTimeout(timer);
+  }, [query]);
+  const result = useApiRead(search === query && query.trim() && !choice
+    ? '/candidates?' + new URLSearchParams({ q: query.trim(), page_size: '8' }) : null);
+
+  return <section className="import-candidate-link" aria-label="Candidate link">
+    {choice ? <div><strong>Link to candidate</strong><span>{choice.full_name || choice.primary_email || 'Unnamed candidate'}</span>
+      <button className="text-button" disabled={disabled} onClick={() => { setQuery(''); onChoose(null); }}>Clear</button>
+    </div> : <details>
+      <summary>Link to an existing candidate</summary>
+      <label>Find candidate<input placeholder="Search name or email" value={query} disabled={disabled}
+        onChange={event => setQuery(event.target.value)} /></label>
+      {query.trim() && !result && <p role="status">Searching…</p>}
+      {result?.error && <p className="error" role="alert">{result.error.message}</p>}
+      {result?.data?.items.length === 0 && <p>No matching candidates.</p>}
+      {!!result?.data?.items.length && <ul className="stage-people">
+        {result.data.items.map(person => <li key={person.id}><button disabled={disabled}
+          onClick={() => onChoose(person)}>{person.full_name || person.primary_email || 'Unnamed candidate'}
+          {person.full_name && person.primary_email && <small>{person.primary_email}</small>}</button></li>)}
+      </ul>}
+    </details>}
+  </section>;
+}
+
 function ImportWorkspace({ candidateId, jobId, applicationId }) {
   const navigate = useNavigate();
+  const { state } = useLocation();
   const input = useRef();
   const request = useRef(null);
   const [file, setFile] = useState(null);
   const [replacement, setReplacement] = useState(null);
   const [profile, setProfile] = useState({});
   const [candidate, setCandidate] = useState(null);
+  const [candidateChoice, setCandidateChoice] = useState(null);
   const [savedCv, setSavedCv] = useState(null);
   const [jobTitle, setJobTitle] = useState('');
   const [candidateError, setCandidateError] = useState('');
@@ -107,7 +139,8 @@ function ImportWorkspace({ candidateId, jobId, applicationId }) {
         if (submission[field]) submission[field] = submission[field].filter(hasValue);
       }
       form.append('profile', JSON.stringify(submission));
-      if (candidateId) form.append('candidate_id', candidateId);
+      const linkedCandidateId = candidateId || candidateChoice?.id;
+      if (linkedCandidateId) form.append('candidate_id', linkedCandidateId);
     }
     try {
       if (saving && applicationId) {
@@ -144,13 +177,13 @@ function ImportWorkspace({ candidateId, jobId, applicationId }) {
         }
         if (jobId) {
           const next = result.candidate_id
-            ? '/pipeline?' + new URLSearchParams({ job: jobId, add: '1', candidate: result.candidate_id, cv: result.document_id })
+            ? '/jobs/' + encodeURIComponent(jobId) + '/candidates/add?' + new URLSearchParams({ candidate: result.candidate_id, cv: result.document_id })
             : '/cvs?' + new URLSearchParams({ cv: result.id, job: jobId });
           navigate(next, { replace: true });
           return;
         }
         const destination = candidateId
-          ? '/candidates/' + encodeURIComponent(candidateId) + '?tab=cvs&document=' + encodeURIComponent(result.id)
+          ? candidateBack + '&document=' + encodeURIComponent(result.document_id || result.id)
           : '/cvs?cv=' + encodeURIComponent(result.id);
         navigate(destination, { replace: true });
       } else {
@@ -167,20 +200,30 @@ function ImportWorkspace({ candidateId, jobId, applicationId }) {
 
   const candidateUnavailable = candidateId && (!candidate || candidate.archived_at);
   const title = candidate?.full_name || 'Unnamed candidate';
-  const back = jobId ? '/pipeline?' + new URLSearchParams({ job: jobId }) : candidateId ? '/candidates/' + encodeURIComponent(candidateId) + '?tab=cvs' : '/cvs';
+  const candidateParams = new URLSearchParams(state?.candidateFilters);
+  candidateParams.set('tab', 'cvs');
+  candidateParams.delete('document');
+  const candidateBack = '/candidates/' + encodeURIComponent(candidateId) + '?' + candidateParams;
+  const back = jobId ? '/pipeline?' + new URLSearchParams({ job: jobId, application: applicationId || '' })
+    : candidateId ? candidateBack : '/cvs';
   return <CandidateShell>
     <div className="cv-import">
       <header className="page-header">
         <div>
-          <h1>Import CV</h1>
+          <h1>{file ? 'Review CV' : 'Import CV'}</h1>
+          {file && <p className="import-file-name">{file.name}</p>}
           {jobTitle && <p>Job: <strong>{jobTitle}</strong></p>}
           {candidate && <p>Adding a CV for <strong>{title}</strong></p>}
         </div>
         <div className="page-actions">
           <Link className="button secondary" to={back}>{jobId ? 'Back to pipeline' : candidateId ? 'Back to candidate' : 'CV library'}</Link>
-          <button type="submit" form={profileForm} disabled={!file || !!operation || !!replacement || !!candidateUnavailable}>
-            {operation === 'import' ? 'Saving CV…' : jobId ? 'Save and continue' : 'Save to library'}
-          </button>
+          {file && <>
+            <button className="secondary" type="button" disabled={!!operation || !!replacement || !!savedCv}
+              onClick={() => input.current.click()}>Change file</button>
+            <button type="submit" form={profileForm} disabled={!!operation || !!replacement || !!candidateUnavailable}>
+              {operation === 'import' ? 'Saving CV…' : jobId ? 'Save and continue' : 'Save CV'}
+            </button>
+          </>}
         </div>
       </header>
 
@@ -197,46 +240,38 @@ function ImportWorkspace({ candidateId, jobId, applicationId }) {
         <button type="button" onClick={() => useFile(replacement)}>Replace CV</button>
       </div>}
 
-      <div className="workspace import-workspace">
+      {!file ? <section className="import-dropzone import-start" onDragOver={event => event.preventDefault()}
+        onDrop={event => { event.preventDefault(); choose(event.dataTransfer.files[0]); }}>
+        <Icon name="upload" size={25} />
+        <h2>Choose a CV</h2>
+        <p>Drop a PDF, TXT or Markdown file here. Up to 25 MB.</p>
+        <button type="button" onClick={() => input.current.click()}>Browse files</button>
+      </section> : <div className="workspace import-workspace">
         <section className="panel import-original" aria-labelledby="import-original-title">
-          <header className="panel-heading">
-            <div className="import-file-heading">
-              <h2 id="import-original-title">Original document</h2>
-              {file && <small title={file.name}>{file.name}</small>}
-            </div>
-            {file && <button className="text-button" type="button" disabled={!!operation || !!replacement || !!savedCv} onClick={() => input.current.click()}>Change file</button>}
-          </header>
+          <header className="panel-heading"><h2 id="import-original-title">Original CV</h2></header>
           <div className="document" onDragOver={event => event.preventDefault()} onDrop={event => {
             event.preventDefault();
             if (!replacement) choose(event.dataTransfer.files[0]);
           }}>
-            {file ? (
-              file.name.toLowerCase().endsWith('.pdf') ? <PdfPreview source={file} /> : <TextCvPreview source={file} />
-            ) : <div className="import-dropzone">
-              <Icon name="upload" size={25} />
-              <h3>Choose a CV to preview</h3>
-              <p>Drop a PDF, TXT or Markdown file here. Up to 25 MB.</p>
-              <button type="button" className="secondary" onClick={() => input.current.click()}>Browse files</button>
-            </div>}
+            {file.name.toLowerCase().endsWith('.pdf') ? <PdfPreview source={file} /> : <TextCvPreview source={file} />}
           </div>
         </section>
         <section className="panel import-details" aria-labelledby="import-details-title">
           <header className="panel-heading">
-            <h2 id="import-details-title">CV details</h2>
-            <button type="button" className="secondary compact" disabled={!file || !!operation || !!replacement} onClick={() => send('preview')}>
+            <h2 id="import-details-title">Review details</h2>
+            <button type="button" className="secondary compact" disabled={!!operation || !!replacement || !!savedCv} onClick={() => send('preview')}>
               {operation === 'preview' ? 'Extracting…' : 'Extract with AI'}
             </button>
           </header>
           <div className="import-form-scroll">
-            {file ? <>
-              <p className="import-note">Enter the details yourself, or use AI to fill empty fields.</p>
-              {(message || operation === 'preview') && <p role="status" className="import-feedback">{message || 'AI is reading the CV. You can keep editing.'}</p>}
-              <ProfileEditor profile={profile} onChange={setProfile} onSave={() => send('import')}
-                saving={operation === 'import'} formId={profileForm} compact />
-            </> : <p className="import-note">Select a file to start filling in its details.</p>}
+            {(message || operation === 'preview') && <p role="status" className="import-feedback">{message || 'AI is reading the CV. You can keep editing.'}</p>}
+            <ProfileEditor profile={profile} onChange={setProfile} onSave={() => send('import')}
+              saving={operation === 'import'} formId={profileForm} compact />
+            {!candidateId && <CandidateLinkField choice={candidateChoice} onChoose={setCandidateChoice}
+              disabled={!!operation || !!savedCv} />}
           </div>
         </section>
-      </div>
+      </div>}
     </div>
   </CandidateShell>;
 }

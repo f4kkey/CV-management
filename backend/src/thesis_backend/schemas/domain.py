@@ -54,6 +54,13 @@ class CandidateProfileUpdate(DomainModel):
     profile_version: int = Field(ge=1)
 
 
+class CandidateJobApplication(DomainModel):
+    id: str
+    stage_id: str
+    stage_name: str
+    status: str
+
+
 class CandidateSummary(DomainModel):
     id: str
     full_name: str | None
@@ -70,6 +77,7 @@ class CandidateSummary(DomainModel):
     application_count: int = 0
     active_application_count: int = 0
     skills: list[str] = Field(default_factory=list)
+    job_application: CandidateJobApplication | None = None
 
 
 class CandidatePage(DomainModel):
@@ -163,10 +171,6 @@ class JobFields(DomainModel):
         return self
 
 
-class JobCreate(JobFields):
-    pass
-
-
 class JobUpdate(DomainModel):
     title: str | None = Field(default=None, min_length=1, max_length=255)
     department: str | None = Field(default=None, max_length=255)
@@ -209,6 +213,10 @@ class JobRequirementCreate(DomainModel):
         if not cleaned:
             raise ValueError("Value cannot be blank.")
         return cleaned
+
+
+class JobCreate(JobFields):
+    requirements: list[JobRequirementCreate] = Field(default_factory=list, max_length=100)
 
 
 class JobRequirementUpdate(JobRequirementCreate):
@@ -337,6 +345,16 @@ class JobApplicationCreate(DomainModel):
     source: str | None = Field(default=None, max_length=100)
 
 
+class JobApplicationBulkCreate(DomainModel):
+    candidates: list[JobApplicationCreate] = Field(min_length=1, max_length=100)
+
+    @model_validator(mode="after")
+    def unique_candidates(self):
+        if len({item.candidate_id for item in self.candidates}) != len(self.candidates):
+            raise ValueError("Select each candidate once.")
+        return self
+
+
 class ManualJobApplicationCreate(DomainModel):
     full_name: str | None = Field(default=None, max_length=255)
     email: str | None = Field(default=None, max_length=254, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
@@ -376,14 +394,11 @@ class ApplicationStageChange(DomainModel):
     stage_id: str
     expected_stage_id: str | None = None
     next_only: bool = False
-    note: str | None = Field(default=None, max_length=2000)
 
 
-class ApplicationBulkStageChange(DomainModel):
+class ApplicationBulkSelection(DomainModel):
     application_ids: list[str] = Field(min_length=1, max_length=100)
-    stage_id: str
     expected_stage_ids: dict[str, str]
-    note: str | None = Field(default=None, max_length=2000)
 
     @model_validator(mode="after")
     def validate_selection(self):
@@ -393,6 +408,15 @@ class ApplicationBulkStageChange(DomainModel):
         if set(self.expected_stage_ids) != selected:
             raise ValueError("Provide the current stage of every selected application.")
         return self
+
+
+class ApplicationBulkStageChange(ApplicationBulkSelection):
+    stage_id: str
+
+
+class ApplicationBulkOutcome(ApplicationBulkSelection):
+    outcome: Literal["rejected", "withdrawn"]
+    reason_id: str
 
 
 class ApplicationReopen(DomainModel):

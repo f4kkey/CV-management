@@ -18,6 +18,7 @@ from thesis_backend.models import (
 from thesis_backend.schemas.domain import (
     ApplicationCreate,
     ApplicationUpdate,
+    JobApplicationCreate,
     ManualJobApplicationCreate,
 )
 from thesis_backend.services import candidates as candidate_service
@@ -235,10 +236,10 @@ def existing_application_id(db: Session, candidate_id: str, job_id: str) -> str 
 
 
 def create_application(db: Session, payload: ApplicationCreate) -> Application:
+    candidate = require_candidate(db, payload.candidate_id)
     duplicate = existing_application_id(db, payload.candidate_id, payload.job_id)
     if duplicate:
         raise DuplicateApplicationError(duplicate)
-    candidate = require_candidate(db, payload.candidate_id)
     job = require_open_job(db, payload.job_id)
     document = (
         require_candidate_document(db, candidate.id, payload.cv_document_id)
@@ -272,6 +273,23 @@ def create_application(db: Session, payload: ApplicationCreate) -> Application:
     )
     db.flush()
     return application
+
+
+def bulk_create_applications(
+    db: Session, job_id: str, candidates: list[JobApplicationCreate]
+) -> dict[str, int | str]:
+    job = db.scalar(select(Job).where(Job.id == job_id).with_for_update(key_share=True))
+    if job is None:
+        raise ValueError("Job not found.")
+    if job.status != "open":
+        raise ApplicationConflictError("Applications can only be added to open jobs.")
+
+    for item in sorted(candidates, key=lambda item: item.candidate_id):
+        application = create_application(db, ApplicationCreate(job_id=job.id, **item.model_dump()))
+        if application.cv_document is not None:
+            require_available_cv(application.cv_document)
+
+    return {"created_count": len(candidates), "stage_id": initial_stage(db, job.id).id}
 
 
 def create_manual_application(
@@ -329,17 +347,12 @@ def update_application(
     return application
 
 
-def bulk_change_stage(
-    db: Session,
-    job_id: str,
-    application_ids: list[str],
-    stage_id: str,
-    expected_stage_ids: dict[str, str],
-    note: str | None,
-) -> dict[str, int]:
+def selected_active_applications(
+    db: Session, job_id: str, application_ids: list[str], expected_stage_ids: dict[str, str],
+) -> list[Application]:
     job = require_job(db, job_id)
     if job.status not in {"open", "paused"}:
-        raise ApplicationConflictError("Open or pause this job before moving applications.")
+        raise ApplicationConflictError("Open or pause this job before processing applications.")
     applications = db.scalars(
         select(Application)
         .where(Application.id.in_(application_ids))
@@ -357,11 +370,19 @@ def bulk_change_stage(
             raise ApplicationConflictError("Reopen completed applications before moving them.")
         if application.current_stage_id != expected_stage_ids[application.id]:
             raise ApplicationConflictError("An application has moved. Refresh and select it again.")
+    return applications
+
+
+def bulk_change_stage(
+    db: Session, job_id: str, application_ids: list[str], stage_id: str,
+    expected_stage_ids: dict[str, str],
+) -> dict[str, int]:
+    applications = selected_active_applications(db, job_id, application_ids, expected_stage_ids)
     require_stage(db, applications[0], stage_id)
     updated = 0
     for application in applications:
         if application.current_stage_id != stage_id:
-            change_stage(db, application, stage_id, note)
+            change_stage(db, application, stage_id)
             updated += 1
     return {"updated_count": updated, "unchanged_count": len(applications) - updated}
 
@@ -370,7 +391,6 @@ def change_stage(
     db: Session,
     application: Application,
     stage_id: str,
-    note: str | None,
     *,
     expected_stage_id: str | None = None,
     next_only: bool = False,
@@ -404,7 +424,7 @@ def change_stage(
         to_stage=stage,
         from_status="active",
         to_status="active",
-        note=note,
+        note=None,
         changed_at=now,
     )
     db.flush()
@@ -450,6 +470,16 @@ def complete_application(
     )
     db.flush()
     return application
+
+
+def bulk_complete_applications(
+    db: Session, job_id: str, application_ids: list[str], expected_stage_ids: dict[str, str],
+    outcome: str, reason_id: str,
+) -> dict[str, int]:
+    applications = selected_active_applications(db, job_id, application_ids, expected_stage_ids)
+    for application in applications:
+        complete_application(db, application, outcome, None, reason_id)
+    return {"updated_count": len(applications)}
 
 
 def reopen_application(

@@ -31,7 +31,6 @@ class CVDocument(TimestampMixin, Base):
     content_type: Mapped[str] = mapped_column(String(100))
     file_size: Mapped[int] = mapped_column(default=0)
     sha256: Mapped[str | None] = mapped_column(String(64), index=True)
-    reader_object_key: Mapped[str | None] = mapped_column(String(500))
     profile: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     candidate_match_status: Mapped[str] = mapped_column(String(20), default="unassigned")
     candidate_match_ids: Mapped[list[str]] = mapped_column(JSON, default=list)

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
+import OriginalCv from '../cv/preview/OriginalCv';
 import CandidateShell from '../../app/layout/CandidateShell';
 import { StageNavigation, usePipelineData } from '../pipeline/JobApplications';
 
@@ -59,8 +60,7 @@ export default function HiringReview() {
         <section className="application-inspector" aria-label="Application details">
           <h3>{person.candidate_name || 'Unnamed candidate'}</h3>
           <p>{stages.find(item => item.id === person.stage_id)?.name} · {person.status}</p>
-          <h4>Selected CV</h4>
-          {person.cv_url ? <a href={person.cv_url} target="_blank" rel="noreferrer">{person.cv_name}</a> : <p>No CV selected.</p>}
+          {person.cv_url ? <OriginalCv filename={person.cv_name} source={person.cv_url} /> : <p>No CV selected.</p>}
         </section>
       </div>}
       </div>

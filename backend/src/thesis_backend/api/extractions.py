@@ -1,15 +1,18 @@
 import logging
 import shutil
 from pathlib import Path
+from typing import Literal
 from threading import BoundedSemaphore
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import ValidationError
+from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from thesis_backend.api.auth import require_recruitment_staff
 from thesis_backend.api.originals import stream_original
+from thesis_backend.database.session import get_db
 from thesis_backend.models import User
 
 from thesis_backend.services import object_storage
@@ -30,6 +33,17 @@ logger = logging.getLogger(__name__)
 @router.get("")
 def list_jobs():
     return extraction_service.list_jobs()
+
+
+@router.get("/library")
+def list_library(
+    q: str | None = None,
+    status: Literal["needs_review", "failed", "processing"] | None = None,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=25, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
+    return extraction_service.library_page(db, q, status, page, page_size)
 
 
 @router.post("", status_code=202)

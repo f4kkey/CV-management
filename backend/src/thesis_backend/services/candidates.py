@@ -3,7 +3,7 @@ import unicodedata
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import Text, cast, func, or_, select
+from sqlalchemy import Text, and_, cast, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from thesis_backend.models import (
@@ -186,6 +186,9 @@ def list_candidates(
     direction: str,
     page: int,
     page_size: int,
+    job_id: str | None = None,
+    stage_id: str | None = None,
+    for_job_id: str | None = None,
 ) -> tuple[list[Candidate], int]:
     conditions = [
         Candidate.archived_at.is_not(None)
@@ -208,6 +211,15 @@ def list_candidates(
         conditions.append(cast(Candidate.profile, Text).ilike(f"%{normalize_spaces(skill)}%"))
     if location:
         conditions.append(Candidate.location.ilike(f"%{normalize_spaces(location)}%"))
+    if job_id:
+        application_conditions = [Application.job_id == job_id]
+        if stage_id:
+            application_conditions.append(Application.current_stage_id == stage_id)
+        conditions.append(Candidate.applications.any(and_(*application_conditions)))
+    applications = selectinload(Candidate.applications)
+    if job_id or for_job_id:
+        applications = applications.selectinload(Application.current_stage)
+
     sort_columns = {
         "updated_at": Candidate.updated_at,
         "created_at": Candidate.created_at,
@@ -225,7 +237,7 @@ def list_candidates(
         .where(*conditions)
         .options(
             selectinload(Candidate.documents),
-            selectinload(Candidate.applications),
+            applications,
         )
         .order_by(order, Candidate.id)
         .offset((page - 1) * page_size)
@@ -244,7 +256,8 @@ def candidate_skills(candidate: Candidate, limit: int = 8) -> list[str]:
     return names[:limit]
 
 
-def candidate_summary(candidate: Candidate) -> dict[str, Any]:
+def candidate_summary(candidate: Candidate, job_id: str | None = None) -> dict[str, Any]:
+    application = next((item for item in candidate.applications if item.job_id == job_id), None)
     return {
         "id": candidate.id,
         "full_name": candidate.full_name,
@@ -263,6 +276,12 @@ def candidate_summary(candidate: Candidate) -> dict[str, Any]:
             item.status == "active" for item in candidate.applications
         ),
         "skills": candidate_skills(candidate),
+        "job_application": {
+            "id": application.id,
+            "stage_id": application.current_stage_id,
+            "stage_name": application.current_stage.name,
+            "status": application.status,
+        } if application else None,
     }
 
 

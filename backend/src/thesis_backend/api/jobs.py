@@ -103,8 +103,7 @@ def list_jobs(
 
 @router.post("", response_model=JobRead, status_code=201)
 def create_job(payload: JobCreate, db: Session = Depends(get_db)):
-    job = job_service.create_job(db, payload)
-    db.commit()
+    job = commit_or_error(db, lambda: job_service.create_job(db, payload))
     return job_service.job_payload(require_job(db, job.id), detail=True)
 
 

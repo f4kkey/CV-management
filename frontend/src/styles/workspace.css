@@ -24,7 +24,7 @@ label { font-size: 12px; }
 .candidate-title p, .job-title p { font-size: 14px; }
 .job-title-metrics, .card-heading p, .card-heading > span { font-size: 12px; }
 .candidate-tabs b, .job-tabs b, .pipeline-views b { font-size: 11px; }
-.chips span, .missing, .notes p, .candidate-application-list small, .document-list small, .document-list i { font-size: 12px; }
+.missing, .notes p, .candidate-application-list small, .document-list small, .document-list i { font-size: 12px; }
 .notes small { font-size: 11px; }
 .candidate-application-list strong, .document-list strong { font-size: 13px; }
 .job-overview-summary dl > div, .requirement-list p, .pipeline-context p, .pipeline-heading p { font-size: 12px; }

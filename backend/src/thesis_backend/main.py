@@ -24,6 +24,7 @@ from thesis_backend.api.candidates import (
     router as candidates_router,
 )
 from thesis_backend.api.jobs import router as jobs_router
+from thesis_backend.api.overview import router as overview_router
 from thesis_backend.bootstrap_accounts import create_default_accounts
 from thesis_backend.services.object_storage import initialize_bucket
 
@@ -79,7 +80,7 @@ app.include_router(review_router, prefix="/api")
 workspace = APIRouter(prefix="/api", dependencies=[Depends(require_recruitment_staff)])
 for router in (
     extractions_router, candidates_router, document_router, jobs_router, applications_router,
-    job_applications_router, candidate_applications_router, disposition_reasons_router,
+    job_applications_router, candidate_applications_router, disposition_reasons_router, overview_router,
 ):
     workspace.include_router(router)
 app.include_router(workspace)

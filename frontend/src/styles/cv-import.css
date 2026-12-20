@@ -34,3 +34,19 @@
 @media (prefers-reduced-motion: reduce) {
   .import-editor-section summary svg { transition: none; }
 }
+
+.import-start {
+  margin: 16px auto 0;
+  max-width: 760px;
+  min-height: min(360px, 58vh);
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  padding: 24px;
+}
+.import-start h2 { margin: 0; }
+.import-file-name { overflow-wrap: anywhere; }
+.import-candidate-link { margin: 16px 0 0; padding: 12px 0 0; border-top: 1px solid var(--line); }
+.import-candidate-link summary { cursor: pointer; font-weight: 650; margin-bottom: 10px; }
+.import-candidate-link > div { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.import-candidate-link label { display: grid; gap: 6px; }

@@ -1,93 +1,44 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import CandidateShell from '../../../app/layout/CandidateShell';
 import Icon from '../../../shared/ui/Icon';
-import { api } from '../../../shared/api/api';
-import PdfPreview from '../preview/PdfPreview';
-import TextCvPreview from '../preview/TextCvPreview';
-import CvResults, { Status, duration } from './CvResults';
+import { api, jsonOptions } from '../../../shared/api/api';
+import { useApiRead } from '../../../shared/api/useApiRead';
+import OriginalCv from '../preview/OriginalCv';
+import CvResults from './CvResults';
 
-const finished = status => ['complete', 'failed'].includes(status);
+const processing = new Set(['queued', 'reading', 'extracting']);
+const pageSize = 25;
 
-export default function CvLibraryPage() {
-  const navigate = useNavigate();
-  const [params, setParams] = useSearchParams();
-  const requestedCv = params.get('cv');
-  const applicationJobId = params.get('job');
-  const [job, setJob] = useState(null);
-  const [jobs, setJobs] = useState([]);
+function statusLabel(file) {
+  if (processing.has(file.status)) return 'Processing';
+  if (file.status === 'failed') return 'Extraction failed';
+  if (file.candidate_match_status === 'needs_review') return 'Identity review';
+  return '';
+}
+
+function LibraryDocument({ id, jobId, closeLink, onChanged }) {
+  const [revision, setRevision] = useState(0);
+  const result = useApiRead('/extractions/' + encodeURIComponent(id), revision);
+  const job = result?.data;
   const [error, setError] = useState('');
-  const [search, setSearch] = useState('');
-  const [reviewOnly, setReviewOnly] = useState(false);
-  const [deleting, setDeleting] = useState(null);
-  const [pendingDelete, setPendingDelete] = useState(null);
-  const [connected, setConnected] = useState(false);
-  const deleteDialog = useRef();
-  const busy = job && !finished(job.status);
+  const [preview, setPreview] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const dialog = useRef(null);
 
   useEffect(() => {
-    if (!requestedCv) return;
-    const controller = new AbortController();
-    api('/extractions/' + encodeURIComponent(requestedCv), { signal: controller.signal })
-      .then(setJob)
-      .catch(problem => { if (!controller.signal.aborted) setError(problem.message); });
-    return () => controller.abort();
-  }, [requestedCv]);
-
-  const loadJobs = useCallback(async () => {
-    try {
-      const items = await api('/extractions');
-      setJobs(items);
-    } catch { /* Health state already communicates connection errors. */ }
-  }, []);
-
+    if (!job || !processing.has(job.status)) return;
+    const timer = setTimeout(() => setRevision(value => value + 1), 1500);
+    return () => clearTimeout(timer);
+  }, [result, job]);
   useEffect(() => {
-    api('/health').then(() => {
-      setConnected(true);
-      loadJobs();
-    }).catch(() => setConnected(false));
-  }, [loadJobs]);
-
+    if (job && !processing.has(job.status)) onChanged();
+  }, [job?.status]);
   useEffect(() => {
-    if (!job || finished(job.status)) return;
-    const controller = new AbortController();
-    const timer = setTimeout(async () => {
-      try {
-        const next = await api(`/extractions/${job.id}`, { signal: controller.signal });
-        setJob(next);
-        setJobs(current => [next, ...current.filter(item => item.id !== next.id)]);
-        setError('');
-      } catch (problem) {
-        if (problem.name !== 'AbortError') setError(problem.message);
-      }
-    }, 1500);
-    return () => { clearTimeout(timer); controller.abort(); };
-  }, [job]);
-
-  useEffect(() => {
-    const dialog = deleteDialog.current;
-    if (!dialog) return;
-    if (pendingDelete && !dialog.open) dialog.showModal();
-    if (!pendingDelete && dialog.open) dialog.close();
-  }, [pendingDelete]);
-
-  function openLibrary(onlyReviews = false) {
-    if (requestedCv) setParams({}, { replace: true });
-    setJob(null);
-    setReviewOnly(onlyReviews);
-    loadJobs();
-  }
-
-  function newExtraction() {
-    navigate('/extract');
-  }
-
-  function openJob(selected) {
-    if (requestedCv) setParams({}, { replace: true });
-    setJob(selected);
-    setError('');
-    setReviewOnly(false);
-  }
+    if (confirming && !dialog.current.open) dialog.current.showModal();
+    if (!confirming && dialog.current?.open) dialog.current.close();
+  }, [confirming]);
 
   function download() {
     const url = URL.createObjectURL(new Blob([JSON.stringify(job.document_profile ?? job.profile, null, 2)], { type: 'application/json' }));
@@ -99,108 +50,153 @@ export default function CvLibraryPage() {
   }
 
   async function resolveCandidate(path, options) {
+    setError('');
     try {
-      const response = await api(path, options);
-      const resolved = { candidate_id: response.id, candidate_match_status: 'assigned', candidate_match_ids: [] };
-      setJob(current => ({ ...current, ...resolved }));
-      setJobs(current => current.map(item => item.id === job.id ? { ...item, ...resolved } : item));
-      setError('');
-    } catch (problem) {
-      setError(problem.message);
-    }
+      await api(path, options);
+      setRevision(value => value + 1);
+      onChanged();
+    } catch (problem) { setError(problem.message); }
   }
 
   async function saveProfile(profile) {
-    const updated = await api(`/extractions/${job.id}/profile`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(profile),
-    });
-    setJob(updated);
-    setJobs(current => [updated, ...current.filter(item => item.id !== updated.id)]);
+    await api(`/extractions/${id}/profile`, jsonOptions('PATCH', profile));
+    setRevision(value => value + 1);
+    onChanged();
   }
 
-  async function deleteJob(selected) {
-    setPendingDelete(null);
-    setDeleting(selected.id);
+  async function remove() {
+    setDeleting(true);
     setError('');
     try {
-      await api(`/extractions/${selected.id}`, { method: 'DELETE' });
-      setJobs(current => current.filter(item => item.id !== selected.id));
-      if (job?.id === selected.id) openLibrary(false);
+      await api(`/extractions/${id}`, { method: 'DELETE' });
+      onChanged(true);
     } catch (problem) {
       setError(problem.message);
-    } finally {
-      setDeleting(null);
-    }
+      setConfirming(false);
+    } finally { setDeleting(false); }
   }
 
-  const query = search.trim().toLowerCase();
-  const reviewCount = jobs.filter(item => item.candidate_match_status === 'needs_review').length;
-  const filteredJobs = jobs.filter(item =>
-    (!query || `${item.filename} ${item.status}`.toLowerCase().includes(query)) &&
-    (!reviewOnly || item.candidate_match_status === 'needs_review'));
+  const documentPath = '/documents/' + (job?.document_id || id);
+  const pipeline = jobId ? '/pipeline?' + new URLSearchParams({ job: jobId }) : '';
+  return <aside className="library-inspector" aria-label="Selected CV">
+    <Link className="back-link" to={closeLink}><Icon name="arrowLeft" size={15} /> Back to CV library</Link>
+    {result?.error && <p className="error" role="alert">{result.error.message}{' '}
+      <button className="text-button" onClick={() => setRevision(value => value + 1)}>Retry</button></p>}
+    {!result && <p role="status">Loading CV…</p>}
+    {job && <>
+      <div className="library-inspector-heading">
+        <h2>{job.filename}</h2>
+        <details className="workspace-menu"><summary aria-label="CV actions">⋯</summary><div>
+          <button className="danger-text" disabled={processing.has(job.status)} onClick={() => setConfirming(true)}>Delete</button>
+        </div></details>
+      </div>
+      {error && <p className="error" role="alert">{error}</p>}
+      {pipeline && <div className="page-actions library-return">
+        <Link className="button secondary" to={pipeline}>Back to pipeline</Link>
+        {job.candidate_id && job.document_id
+          ? <Link className="button" to={'/jobs/' + encodeURIComponent(jobId) + '/candidates/add?' + new URLSearchParams({
+            candidate: job.candidate_id, cv: job.document_id,
+          })}>Continue application</Link>
+          : <span>Confirm the candidate to continue the application.</span>}
+      </div>}
+      {job.source_url && <button type="button" className="text-button" aria-expanded={preview}
+        onClick={() => setPreview(value => !value)}>{preview ? 'Hide original' : 'View original'}</button>}
+      {preview && job.source_url && <OriginalCv filename={job.filename} source={job.source_url} />}
+      <div className="results library-results"><CvResults job={job} busy={processing.has(job.status)} onDownload={download} onSave={saveProfile}
+        onAssign={candidate_id => resolveCandidate(documentPath + '/assign', jsonOptions('POST', { candidate_id }))}
+        onCreateCandidate={() => resolveCandidate(documentPath + '/confirm-new-candidate', { method: 'POST' })} /></div>
+      <dialog className="confirm-dialog" ref={dialog} aria-labelledby="library-delete-title"
+        onCancel={event => { event.preventDefault(); if (!deleting) setConfirming(false); }}>
+        <div className="confirm-dialog-content"><h2 id="library-delete-title">Delete {job.filename}?</h2>
+          <p>The original file and extracted information will be removed from the CV library.</p></div>
+        <div className="confirm-dialog-actions">
+          <button className="secondary" autoFocus disabled={deleting} onClick={() => setConfirming(false)}>Cancel</button>
+          <button className="danger" disabled={deleting} onClick={remove}>{deleting ? 'Deleting…' : 'Delete CV'}</button>
+        </div>
+      </dialog>
+    </>}
+  </aside>;
+}
 
-  const previewName = job?.filename;
-  const previewSource = job?.source_url;
+export default function CvLibraryPage() {
+  const [params, setParams] = useSearchParams();
+  const id = params.get('cv');
+  const jobId = params.get('job');
+  const status = params.get('status') || '';
+  const search = params.get('q') || '';
+  const page = Math.max(1, Number.parseInt(params.get('page'), 10) || 1);
+  const [query, setQuery] = useState(search);
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const timer = setTimeout(() => setQuery(search), 200);
+    return () => clearTimeout(timer);
+  }, [search]);
+  const filter = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
+  if (query.trim()) filter.set('q', query.trim());
+  if (status) filter.set('status', status);
+  const result = useApiRead(query === search ? '/extractions/library?' + filter : null, revision);
+  const files = result?.data;
+  const listParams = new URLSearchParams(params);
+  listParams.delete('cv');
+  listParams.delete('job');
+  const closeLink = '/cvs' + (listParams.size ? '?' + listParams : '');
 
-  const documentWorkspace = <div className="workspace">
-    <section className="panel">
-      <div className="panel-heading"><h2>Original document</h2>{job && <span className="badge">{job.filename.split('.').pop().toUpperCase()}</span>}</div>
-      <div className="document">{previewSource ? (
-        previewName.toLowerCase().endsWith('.pdf') ? <PdfPreview source={previewSource} /> : <TextCvPreview source={previewSource} />
-      ) : <div className="empty"><h3>No document selected</h3></div>}</div>
-    </section>
-    <section className="panel">
-      <div className="panel-heading"><h2>CV information</h2></div>
-      <div className="results"><CvResults job={job} busy={busy} onDownload={download} onSave={saveProfile} onAssign={candidate_id => resolveCandidate(`/documents/${job.document_id || job.id}/assign`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ candidate_id }) })} onCreateCandidate={() => resolveCandidate(`/documents/${job.document_id || job.id}/confirm-new-candidate`, { method: 'POST' })} /></div>
-    </section>
-  </div>;
+  function update(values) {
+    const next = new URLSearchParams(params);
+    for (const [key, value] of Object.entries(values)) {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    }
+    setParams(next, { replace: true });
+  }
+  useEffect(() => {
+    if (files && page > 1 && files.total <= (page - 1) * pageSize) update({ page: Math.max(1, Math.ceil(files.total / pageSize)) });
+  }, [files, page]);
 
   return <CandidateShell>
-      <dialog ref={deleteDialog} className="confirm-dialog" onCancel={() => setPendingDelete(null)} onClick={event => { if (event.target === event.currentTarget) setPendingDelete(null); }}>
-        {pendingDelete && <><div className="confirm-dialog-content"><h2>Delete {pendingDelete.filename}?</h2><p>The original file and extracted information will be removed from the CV library. This action cannot be undone.</p></div><div className="confirm-dialog-actions"><button className="secondary" autoFocus onClick={() => setPendingDelete(null)}>Cancel</button><button className="danger" onClick={() => deleteJob(pendingDelete)}>Delete CV</button></div></>}
-      </dialog>
-      {job ? <section className="library-detail">
-        <button className="back-link" type="button" onClick={() => openLibrary(false)}><Icon name="arrowLeft" size={15} /> CV library</button>
-        <div className="page-heading"><div><h1>{job.filename}</h1><p>Review the original document and its saved information.</p></div><Status value={job.status} /></div>
-        {error && <div className="error" role="alert">{error}</div>}
-        {applicationJobId && <div className="page-actions">
-          <Link className="button secondary" to={'/pipeline?' + new URLSearchParams({ job: applicationJobId })}>Back to pipeline</Link>
-          {job.candidate_id
-            ? <Link className="button" to={'/pipeline?' + new URLSearchParams({ job: applicationJobId, add: '1', candidate: job.candidate_id, cv: job.document_id })}>Continue application</Link>
-            : <span role="status">Confirm the candidate to continue the application.</span>}
-        </div>}
-        {documentWorkspace}
-      </section> : <section className="files-page">
-        <header className="page-header"><div><h1>CV library</h1><p>Search every stored CV, review extraction status, and open its candidate record.</p></div><div className="page-actions"><span className={`api-status ${connected ? 'online' : ''}`}><i />{connected ? 'API connected' : 'API unavailable'}</span><Link className="button" to="/extract"><Icon name="upload" />Import CV</Link></div></header>
+    <header className="page-header library-header"><h1>CV library</h1>
+      <Link className="button" to="/extract"><Icon name="upload" />Import CV</Link>
+    </header>
+    <div className={'library-browser' + (id ? ' library-browser-inspecting' : '')}>
+      <section className="library-list-panel" aria-label="CV files">
         <div className="library-toolbar">
-          <label className="search-box">
-            <span>Search</span>
-            <input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search by file name or status" />
-          </label>
-          <div className="library-filter" role="group" aria-label="CV library filter">
-            <button className={!reviewOnly ? 'active' : ''} type="button" onClick={() => setReviewOnly(false)}>All CVs <b>{jobs.length}</b></button>
-            <button className={reviewOnly ? 'active' : ''} type="button" disabled={!reviewCount} onClick={() => setReviewOnly(true)}>Needs identity review <b>{reviewCount}</b></button>
-          </div>
-          <span>{reviewOnly ? `${filteredJobs.length} awaiting identity review` : `${filteredJobs.length} of ${jobs.length} CVs`}</span>
+          <label className="search-control"><Icon name="search" /><span className="sr-only">Search CVs</span>
+            <input value={search} onChange={event => update({ q: event.target.value, page: null })} placeholder="Search CV or candidate" /></label>
+          <label><span className="sr-only">Status</span><select value={status} onChange={event => update({ status: event.target.value, page: null })}>
+            <option value="">All statuses</option><option value="needs_review">Needs identity review</option>
+            <option value="processing">Processing</option><option value="failed">Extraction failed</option>
+          </select></label>
         </div>
-        {error && <div className="error" role="alert">{error}</div>}
-        <div className="file-list">
-          <div className="file-list-head"><span>Name</span><span>Candidate</span><span>Status</span><span>Duration</span><span>Actions</span></div>
-          {filteredJobs.map(item => <div className="file-row" key={item.id}>
-            <span className="file-name"><strong>{item.filename}</strong>{item.candidate_match_status === 'needs_review' && <small>Identity review required</small>}</span>
-            <span className="file-candidate">{item.candidate_id ? <Link to={`/candidates/${item.candidate_id}`}>Open candidate</Link> : <small>Not assigned</small>}</span>
-            <Status value={item.status} />
-            <span className="duration">{duration(item.seconds)}</span>
-            <span className="row-actions">
-              <button className="text-button" onClick={() => openJob(item)}>Open</button>
-              <button className="delete-button" disabled={!finished(item.status) || deleting === item.id} onClick={() => setPendingDelete(item)}>{deleting === item.id ? 'Deleting…' : 'Delete'}</button>
-            </span>
+        {!result && <p role="status">Loading CVs…</p>}
+        {result?.error && <p className="error" role="alert">{result.error.message}{' '}
+          <button className="text-button" onClick={() => setRevision(value => value + 1)}>Retry</button></p>}
+        <div className="file-list library-file-list">
+          <div className="library-file-head"><span>File</span><span>Candidate</span><span>Status</span></div>
+          {files?.items.map(file => <div className={'file-row library-file-row' + (id === file.id ? ' selected' : '')} key={file.id}>
+            <Link to={'/cvs?' + new URLSearchParams({ ...Object.fromEntries(listParams), cv: file.id })}
+              aria-current={file.id === id ? 'true' : undefined}>{file.filename}</Link>
+            <span>{file.candidate_id ? <Link to={'/candidates/' + encodeURIComponent(file.candidate_id)}>
+              {file.candidate_name || 'Unnamed candidate'}</Link> : '—'}</span>
+            <span>{statusLabel(file) || '—'}</span>
           </div>)}
-          {!jobs.length && <div className="library-empty"><Icon name="document" size={32} /><h2>No files yet</h2><p>Your uploaded CVs and extraction results will appear here.</p><button onClick={newExtraction}>Upload your first CV</button></div>}
-          {!!jobs.length && !filteredJobs.length && <div className="library-empty"><h2>{reviewOnly ? 'No identity reviews' : 'No matching CVs'}</h2><p>{reviewOnly ? 'Every CV is assigned to a candidate.' : 'Try another file name or status.'}</p></div>}
+          {files?.total === 0 && <p className="library-list-empty">{search || status ? 'No matching CVs.' : 'No files yet.'}</p>}
         </div>
-      </section>}
+        {files && (page > 1 || files.total > pageSize) && <nav className="pagination" aria-label="CV pages">
+          <button className="secondary" disabled={page === 1} onClick={() => update({ page: page - 1 })}>Previous</button>
+          <span>Page {page}</span><button className="secondary" disabled={page * pageSize >= files.total} onClick={() => update({ page: page + 1 })}>Next</button>
+        </nav>}
+      </section>
+      {id && <LibraryDocument key={id} id={id} jobId={jobId} closeLink={closeLink} onChanged={close => {
+        setRevision(value => value + 1);
+        if (close) setParams(current => {
+          const next = new URLSearchParams(current);
+          if (next.get('cv') === id) {
+            next.delete('cv');
+            next.delete('job');
+          }
+          return next;
+        }, { replace: true });
+      }} />}
+    </div>
   </CandidateShell>;
 }

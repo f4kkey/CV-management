@@ -16,6 +16,10 @@ class ApplicationStageHistory(Base):
     __tablename__ = "application_stage_history"
     __table_args__ = (
         CheckConstraint(
+            "event_type <> 'moved' OR note IS NULL",
+            name="ck_application_history_move_has_no_note",
+        ),
+        CheckConstraint(
             "(actor_id IS NOT NULL AND actor_kind = 'user') OR "
             "(actor_id IS NULL AND actor_kind IN ('system', 'unknown'))",
             name="ck_application_stage_history_actor_kind",
