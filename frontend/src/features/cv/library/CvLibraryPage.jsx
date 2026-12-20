@@ -13,6 +13,7 @@ export default function CvLibraryPage() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const requestedCv = params.get('cv');
+  const applicationJobId = params.get('job');
   const [job, setJob] = useState(null);
   const [jobs, setJobs] = useState([]);
   const [error, setError] = useState('');
@@ -89,7 +90,7 @@ export default function CvLibraryPage() {
   }
 
   function download() {
-    const url = URL.createObjectURL(new Blob([JSON.stringify(job.profile, null, 2)], { type: 'application/json' }));
+    const url = URL.createObjectURL(new Blob([JSON.stringify(job.document_profile ?? job.profile, null, 2)], { type: 'application/json' }));
     const link = document.createElement('a');
     link.href = url;
     link.download = job.filename.replace(/\.[^.]+$/, '') + '.json';
@@ -152,7 +153,7 @@ export default function CvLibraryPage() {
     </section>
     <section className="panel">
       <div className="panel-heading"><h2>CV information</h2></div>
-      <div className="results"><CvResults job={job} busy={busy} onDownload={download} onSave={saveProfile} onAssign={candidate_id => resolveCandidate(`/documents/${job.id}/assign`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ candidate_id }) })} onCreateCandidate={() => resolveCandidate(`/documents/${job.id}/confirm-new-candidate`, { method: 'POST' })} /></div>
+      <div className="results"><CvResults job={job} busy={busy} onDownload={download} onSave={saveProfile} onAssign={candidate_id => resolveCandidate(`/documents/${job.document_id || job.id}/assign`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ candidate_id }) })} onCreateCandidate={() => resolveCandidate(`/documents/${job.document_id || job.id}/confirm-new-candidate`, { method: 'POST' })} /></div>
     </section>
   </div>;
 
@@ -164,6 +165,12 @@ export default function CvLibraryPage() {
         <button className="back-link" type="button" onClick={() => openLibrary(false)}><Icon name="arrowLeft" size={15} /> CV library</button>
         <div className="page-heading"><div><h1>{job.filename}</h1><p>Review the original document and its saved information.</p></div><Status value={job.status} /></div>
         {error && <div className="error" role="alert">{error}</div>}
+        {applicationJobId && <div className="page-actions">
+          <Link className="button secondary" to={'/pipeline?' + new URLSearchParams({ job: applicationJobId })}>Back to pipeline</Link>
+          {job.candidate_id
+            ? <Link className="button" to={'/pipeline?' + new URLSearchParams({ job: applicationJobId, add: '1', candidate: job.candidate_id, cv: job.document_id })}>Continue application</Link>
+            : <span role="status">Confirm the candidate to continue the application.</span>}
+        </div>}
         {documentWorkspace}
       </section> : <section className="files-page">
         <header className="page-header"><div><h1>CV library</h1><p>Search every stored CV, review extraction status, and open its candidate record.</p></div><div className="page-actions"><span className={`api-status ${connected ? 'online' : ''}`}><i />{connected ? 'API connected' : 'API unavailable'}</span><Link className="button" to="/extract"><Icon name="upload" />Import CV</Link></div></header>

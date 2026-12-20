@@ -19,6 +19,7 @@ const paths = {
   download: <><path d="M12 4v12M7.5 11.5 12 16l4.5-4.5"/><path d="M5 20h14"/></>,
   filter: <><path d="M4 6h16M7 12h10M10 18h4"/></>,
   more: <><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></>,
+  menu: <><path d="M4 6h16M4 12h16M4 18h16"/></>,
 };
 
 export default function Icon({ name, size = 18, className = '' }) {

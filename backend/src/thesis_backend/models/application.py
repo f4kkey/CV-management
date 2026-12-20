@@ -25,10 +25,6 @@ class Application(TimestampMixin, Base):
             "status IN ('active', 'hired', 'rejected', 'withdrawn')",
             name="ck_applications_status",
         ),
-        CheckConstraint(
-            "manual_priority IS NULL OR manual_priority BETWEEN 1 AND 5",
-            name="ck_applications_manual_priority",
-        ),
         Index(
             "ix_applications_job_status_stage",
             "job_id",
@@ -55,7 +51,6 @@ class Application(TimestampMixin, Base):
         ForeignKey("disposition_reasons.id", ondelete="SET NULL"), index=True
     )
     source: Mapped[str | None] = mapped_column(String(100))
-    manual_priority: Mapped[int | None]
     applied_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     stage_changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     status_changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)

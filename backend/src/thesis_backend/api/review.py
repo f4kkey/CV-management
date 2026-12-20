@@ -1,3 +1,5 @@
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import and_, func, select
@@ -29,6 +31,7 @@ class ReviewStage(BaseModel):
     name: str
     position: int
     active: bool
+    application_count: int
 
 
 class ReviewApplication(BaseModel):
@@ -70,6 +73,8 @@ def list_assigned_jobs(
 @router.get("/jobs/{job_id}/pipeline", response_model=ReviewPipeline)
 def view_pipeline(
     job_id: str, page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100),
+    stage_id: str | None = None,
+    status: Literal["active", "completed", "hired", "rejected", "withdrawn"] | None = None,
     actor: User = Depends(require_hiring_manager), db: Session = Depends(get_db),
 ):
     job = db.scalar(assigned_jobs(actor).where(Job.id == job_id))
@@ -85,6 +90,15 @@ def view_pipeline(
             JobHiringManager.user_id == actor.id, Application.job_id == job_id,
         )
     )
+    counts = dict(db.execute(select(Application.current_stage_id, func.count())
+        .where(Application.job_id == job_id, Application.status == "active")
+        .group_by(Application.current_stage_id)).all())
+    if stage_id:
+        visible_applications = visible_applications.where(Application.current_stage_id == stage_id)
+    if status == "completed":
+        visible_applications = visible_applications.where(Application.status != "active")
+    elif status:
+        visible_applications = visible_applications.where(Application.status == status)
     total = db.scalar(select(func.count()).select_from(visible_applications.subquery()))
     rows = db.execute(visible_applications.order_by(
         Application.stage_changed_at.desc(), Application.id,
@@ -93,8 +107,16 @@ def view_pipeline(
         JobHiringManager, JobHiringManager.job_id == JobStage.job_id,
     ).where(JobStage.job_id == job_id, JobHiringManager.user_id == actor.id)
       .order_by(JobStage.position, JobStage.id)).all()
+    stages.sort(key=lambda stage: (0 if stage.is_initial else 2 if stage.kind == "offer" else 1,
+                                  stage.position, stage.id))
     return {
-        "job": job, "stages": stages, "page": page, "page_size": page_size, "total": total,
+        "job": job,
+        "stages": [
+            {"id": stage.id, "name": stage.name, "position": stage.position, "active": stage.active,
+             "application_count": counts.get(stage.id, 0)}
+            for stage in stages
+        ],
+        "page": page, "page_size": page_size, "total": total,
         "applications": [
             {
                 "id": row.id, "candidate_name": row.full_name, "stage_id": row.current_stage_id,

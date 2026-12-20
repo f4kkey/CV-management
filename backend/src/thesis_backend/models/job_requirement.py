@@ -1,6 +1,6 @@
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, CheckConstraint, ForeignKey, JSON, String
+from sqlalchemy import Boolean, CheckConstraint, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from thesis_backend.database.session import Base
@@ -18,7 +18,6 @@ class JobRequirement(TimestampMixin, Base):
             "'language', 'certification', 'location', 'availability', 'custom')",
             name="ck_requirements_type",
         ),
-        CheckConstraint("importance BETWEEN 1 AND 5", name="ck_requirements_importance"),
         CheckConstraint("position >= 0", name="ck_requirements_position"),
     )
 
@@ -28,8 +27,8 @@ class JobRequirement(TimestampMixin, Base):
         index=True,
     )
     requirement_type: Mapped[str] = mapped_column(String(50), index=True)
-    value: Mapped[dict[str, Any] | list[Any] | str | int | float | bool] = mapped_column(JSON)
-    importance: Mapped[int] = mapped_column(default=3)
+    label: Mapped[str] = mapped_column(String(255))
+    description: Mapped[str] = mapped_column(Text, default="")
     required: Mapped[bool] = mapped_column(Boolean, default=False)
     position: Mapped[int] = mapped_column(default=0)
 

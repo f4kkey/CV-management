@@ -1,4 +1,5 @@
 from io import BytesIO
+from datetime import datetime, timezone
 from pathlib import Path
 import shutil
 from uuid import uuid4
@@ -12,8 +13,17 @@ from sqlalchemy.pool import StaticPool
 from thesis_backend import main
 from thesis_backend.config import settings
 from thesis_backend.database.session import Base, get_db
-from thesis_backend.models import DispositionReason
-from thesis_backend.services import extraction, object_storage
+from thesis_backend.models import DispositionReason, User
+from thesis_backend.services import auth, extraction, object_storage
+
+TEST_USERNAME = "test.admin"
+TEST_PASSWORD = "Synthetic fixture password!"
+TEST_ORIGIN = "http://testserver"
+
+
+@pytest.fixture(scope="session")
+def test_password_hash():
+    return auth.hash_password(TEST_PASSWORD)
 
 
 class StoredResponse(BytesIO):
@@ -22,7 +32,7 @@ class StoredResponse(BytesIO):
 
 
 @pytest.fixture
-def app_client(monkeypatch):
+def app_client(monkeypatch, request, test_password_hash):
     data_dir = Path(__file__).parent / ".tmp" / uuid4().hex
     data_dir.mkdir(parents=True)
     engine = create_engine(
@@ -33,6 +43,9 @@ def app_client(monkeypatch):
     session = sessionmaker(bind=engine, expire_on_commit=False)
     Base.metadata.create_all(engine)
     with session() as db:
+        user = User(username=TEST_USERNAME, password_hash=test_password_hash)
+        db.add(user)
+        token, browser_session = auth.create_session(db, user, now=datetime.now(timezone.utc))
         for ident, name, outcome in (
             ("rej-qualifications", "Required qualifications not met", "rejected"),
             ("withdrew-personal", "Candidate withdrew", "withdrawn"),
@@ -50,6 +63,8 @@ def app_client(monkeypatch):
     files = {}
 
     monkeypatch.setattr(settings, "data_dir", data_dir)
+    monkeypatch.setattr(settings, "auth_allowed_origins", (TEST_ORIGIN,))
+    monkeypatch.setattr(auth, "_login_attempts", auth.deque())
     monkeypatch.setattr(extraction, "SessionLocal", session)
     monkeypatch.setattr(extraction.executor, "submit", lambda *args: None)
     monkeypatch.setattr(main, "initialize_bucket", lambda: None)
@@ -66,6 +81,7 @@ def app_client(monkeypatch):
         "get_file",
         lambda key: StoredResponse(files[key]),
     )
+    monkeypatch.setattr(object_storage, "file_exists", lambda key: key in files)
     monkeypatch.setattr(
         object_storage,
         "remove_file",
@@ -78,6 +94,9 @@ def app_client(monkeypatch):
 
     main.app.dependency_overrides[get_db] = database_override
     with TestClient(main.app) as client:
+        if getattr(request, "param", True):
+            client.cookies.set(auth.SESSION_COOKIE, token, path="/api")
+            client.headers.update({"Origin": TEST_ORIGIN, "X-CSRF-Token": browser_session.csrf_token})
         yield client, files, data_dir
     main.app.dependency_overrides.clear()
     engine.dispose()

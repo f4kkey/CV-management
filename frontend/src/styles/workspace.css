@@ -28,10 +28,10 @@ label { font-size: 12px; }
 .notes small { font-size: 11px; }
 .candidate-application-list strong, .document-list strong { font-size: 13px; }
 .job-overview-summary dl > div, .requirement-list p, .pipeline-context p, .pipeline-heading p { font-size: 12px; }
-.requirement-weight small, .requirement-heading small, .requirement-heading span, .pipeline-context dt,
+.requirement-heading small, .requirement-heading span, .pipeline-context dt,
 .stage-settings-list small, .pipeline-column > header small, .pipeline-column > header > b { font-size: 10px; }
 .pipeline-column > header strong, .pipeline-card-top strong { font-size: 13px; }
-.pipeline-card-top small, .pipeline-card-top > b, .pipeline-card-meta dd, .pipeline-card-actions button,
+.pipeline-card-top small, .pipeline-card-meta dd, .pipeline-card-actions button,
 .pipeline-card-menu summary, .pipeline-empty, .completed-row, .status, .duration, .api-status { font-size: 11px; }
 .pipeline-card-meta dt, .pipeline-history strong, .pipeline-history small, .pipeline-history time, .completed-row small { font-size: 10px; }
 .pipeline-card-actions select { font-size: 12px; }

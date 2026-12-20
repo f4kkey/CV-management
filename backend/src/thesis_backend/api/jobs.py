@@ -118,8 +118,7 @@ def list_stages(job_id: str, db: Session = Depends(get_db)):
     job = require_job(db, job_id)
     return [
         job_service.stage_payload(job, stage)
-        for stage in sorted(job.stages, key=lambda item: (item.position, item.id))
-        if stage.active
+        for stage in job_service.active_stages(job)
     ]
 
 
@@ -224,14 +223,7 @@ def create_requirement(
         db,
         lambda: job_service.create_requirement(db, job, payload),
     )
-    refreshed = db.get(JobRequirement, requirement.id)
-    data = job_service.requirement_payload(refreshed)
-    data["normalized_weight"] = next(
-        item["normalized_weight"]
-        for item in job_service.job_payload(require_job(db, job_id), detail=True)["requirements"]
-        if item["id"] == requirement.id
-    )
-    return data
+    return job_service.requirement_payload(requirement)
 
 
 @router.patch(
@@ -250,11 +242,7 @@ def update_requirement(
         db,
         lambda: job_service.update_requirement(db, job, requirement, payload),
     )
-    return next(
-        item
-        for item in job_service.job_payload(require_job(db, job_id), detail=True)["requirements"]
-        if item["id"] == requirement_id
-    )
+    return job_service.requirement_payload(requirement)
 
 
 @router.delete("/{job_id}/requirements/{requirement_id}", status_code=204)

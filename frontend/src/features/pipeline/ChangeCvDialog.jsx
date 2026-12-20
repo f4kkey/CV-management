@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api, jsonOptions } from '../../shared/api/api';
 
 const processingStatuses = ['queued', 'reading', 'extracting'];
@@ -66,12 +67,18 @@ export default function ChangeCvDialog({ application, onSaved, onClose }) {
     onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
     <form onSubmit={save}>
       <div className="confirm-dialog-content">
-        <h2 id="change-cv-title">Change CV</h2>
-        <p>{application.candidate.full_name || 'Unnamed candidate'}</p>
+        <h2 id="change-cv-title">{cvId ? "Change CV" : "Add CV"}</h2>
+        <p>{application.candidate.full_name || application.candidate.primary_email || 'Unnamed candidate'}</p>
         <p className="cv-choice-filename">Current CV: {current.cv_document?.filename || 'No CV selected'}</p>
         {!canEdit && <p>This application is no longer open for CV changes.</p>}
         {!documents && !problem && <p role="status">Loading candidate CVs…</p>}
-        {alternatives?.length === 0 && <p>Add another CV from the candidate’s CVs tab.</p>}
+        {canEdit && alternatives?.length === 0 && <p>
+          <Link to={'/extract?' + new URLSearchParams(cvId
+            ? { candidate: application.candidate.id }
+            : { candidate: application.candidate.id, application: application.id, job: application.job.id })}>
+            Import a CV for this application
+          </Link>
+        </p>}
         {!!alternatives?.length && <label>Replacement CV
           <select value={selected} disabled={busy || !canEdit || stale} onChange={event => setSelected(event.target.value)}>
             <option value="">Choose a CV</option>

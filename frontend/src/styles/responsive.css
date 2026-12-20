@@ -14,15 +14,23 @@
 }
 
 @media (max-width: 920px) {
-  .app-shell { display: block; }
-  .sidebar { position: sticky; z-index: 20; width: 100%; height: auto; padding: 10px 14px; flex-direction: row; align-items: center; gap: 16px; overflow-x: auto; }
-  .brand { flex: 0 0 auto; margin: 0; }
-  .brand strong { display: none; }
-  .brand > span { width: 32px; height: 32px; }
-  .sidebar nav { display: flex; gap: 3px; }
-  .nav-label, .sidebar-foot { display: none; }
-  .nav-link { min-height: 36px; padding: 0 10px; white-space: nowrap; }
-  .nav-link svg { width: 16px; }
+  .app-shell { display: block; padding-top: 62px; }
+  .mobile-shell-bar { position: fixed; z-index: 40; top: 0; left: 0; right: 0; height: 62px; padding: 10px 14px; background: var(--rail); color: white; display: flex; align-items: center; justify-content: space-between; gap: 12px; box-shadow: 0 1px 0 rgba(255,255,255,.08); }
+  .mobile-brand { min-width: 0; color: white; display: flex; align-items: center; gap: 10px; text-decoration: none; }
+  .mobile-brand > span { width: 34px; height: 34px; flex: none; border-radius: 9px; background: white; color: #17365f; display: grid; place-items: center; font-size: 11px; font-weight: 800; }
+  .mobile-brand strong { overflow: hidden; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+  .mobile-menu-button { width: 42px; min-height: 42px; flex: none; border-color: rgba(255,255,255,.2); padding: 0; background: transparent; color: white; }
+  .mobile-menu-button:hover:not(:disabled) { border-color: rgba(255,255,255,.35); background: rgba(255,255,255,.08); }
+  .sidebar { position: fixed; z-index: 50; top: 0; bottom: 0; left: 0; width: min(310px, calc(100vw - 48px)); height: 100dvh; padding: 20px 14px; overflow-y: auto; visibility: hidden; transform: translateX(-102%); transition: transform .18s ease-out, visibility .18s; box-shadow: 18px 0 44px rgba(5,14,29,.26); }
+  .sidebar-open { visibility: visible; transform: translateX(0); }
+  .sidebar .brand { margin-bottom: 22px; }
+  .sidebar nav { display: grid; gap: 4px; }
+  .sidebar .nav-label { display: block; }
+  .sidebar .nav-link { min-height: 44px; padding: 0 11px; font-size: 14px; white-space: normal; }
+  .sidebar .nav-link svg { width: 18px; height: 18px; }
+  .sidebar-session { margin: auto 0 0; padding-top: 16px; }
+  .mobile-nav-backdrop { position: fixed; z-index: 45; inset: 0; min-height: 0; border: 0; border-radius: 0; padding: 0; background: rgba(7,18,34,.52); display: block; }
+  .mobile-nav-backdrop:hover:not(:disabled) { border: 0; background: rgba(7,18,34,.58); }
   .app-main { padding: 24px 18px 44px; }
   .overview-status { grid-template-columns: repeat(2, 1fr); }
   .overview-status > div:nth-child(2) { border-right: 0; }
@@ -42,10 +50,6 @@
 }
 
 @media (max-width: 680px) {
-  .sidebar { align-items: stretch; }
-  .sidebar nav { width: max-content; }
-  .nav-link { font-size: 0; gap: 0; }
-  .nav-link svg { width: 19px; height: 19px; }
   .app-main { padding: 20px 12px 38px; }
   h1 { font-size: 27px; }
   .page-header, .page-heading, .candidate-title, .job-title, .pipeline-heading, .pipeline-context { align-items: stretch; flex-direction: column; }
@@ -77,7 +81,7 @@
   .process-summary-heading > div:last-child > * { flex: 1; }
   .field, .editor-field { grid-template-columns: 1fr; gap: 3px; }
   .form-grid, .stage-add, .application-create { grid-template-columns: 1fr; }
-  .requirement-list article { grid-template-columns: 70px minmax(0, 1fr); }
+  .requirement-list article { grid-template-columns: minmax(0, 1fr); }
   .requirement-actions { grid-column: 1 / -1; flex-wrap: wrap; }
   .pipeline-job-picker { grid-template-columns: 1fr 40px; }
   .pipeline-job-picker label { grid-column: 1 / -1; }

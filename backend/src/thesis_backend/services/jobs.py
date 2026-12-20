@@ -160,18 +160,13 @@ def list_jobs(
 
 
 def requirement_payload(requirement: JobRequirement) -> dict[str, Any]:
-    value = requirement.value if isinstance(requirement.value, dict) else {"label": str(requirement.value)}
     return {
         "id": requirement.id,
         "job_id": requirement.job_id,
         "category": requirement.requirement_type,
-        "label": value.get("label", ""),
-        "description": value.get("description", ""),
+        "label": requirement.label,
+        "description": requirement.description,
         "required": requirement.required,
-        "weight": requirement.importance,
-        "minimum_value": value.get("minimum_value"),
-        "target_value": value.get("target_value"),
-        "evidence_policy": value.get("evidence_policy", "profile"),
         "position": requirement.position,
         "created_at": requirement.created_at,
         "updated_at": requirement.updated_at,
@@ -180,19 +175,8 @@ def requirement_payload(requirement: JobRequirement) -> dict[str, Any]:
 
 def job_payload(job: Job, *, detail: bool = False) -> dict[str, Any]:
     ordered = sorted(job.requirements, key=lambda item: (item.position, item.id))
-    total_weight = sum(item.importance for item in ordered) or 1
-    requirements = [
-        {
-            **requirement_payload(item),
-            "normalized_weight": item.importance / total_weight,
-        }
-        for item in ordered
-    ]
     active_applications = [item for item in job.applications if item.status == "active"]
-    ordered_stages = sorted(
-        (stage for stage in job.stages if stage.active),
-        key=lambda item: (item.position, item.id),
-    )
+    ordered_stages = active_stages(job)
     result = {
         "id": job.id,
         "title": job.title,
@@ -220,7 +204,7 @@ def job_payload(job: Job, *, detail: bool = False) -> dict[str, Any]:
         "archived_at": job.archived_at,
     }
     if detail:
-        result["requirements"] = requirements
+        result["requirements"] = [requirement_payload(item) for item in ordered]
     return result
 
 
@@ -231,7 +215,8 @@ def normalize_stage_name(value: str) -> str:
 def active_stages(job: Job) -> list[JobStage]:
     return sorted(
         (stage for stage in job.stages if stage.active),
-        key=lambda stage: (stage.position, stage.id),
+        key=lambda stage: (0 if stage.is_initial else 2 if stage.kind == "offer" else 1,
+                           stage.position, stage.id),
     )
 
 
@@ -293,6 +278,10 @@ def create_stage(db: Session, job: Job, payload: JobStageCreate) -> JobStage:
         active=True,
     )
     db.add(stage)
+    ordered = [item for item in stages if item.kind != "offer"] + [stage]
+    ordered.extend(item for item in stages if item.kind == "offer")
+    for position, item in enumerate(ordered):
+        item.position = position
     db.flush()
     return stage
 
@@ -320,11 +309,13 @@ def update_stage(
 def reorder_stages(job: Job, stage_ids: list[str]) -> None:
     ensure_pipeline_editable(job)
     stages = active_stages(job)
-    if len(stage_ids) != len(set(stage_ids)) or set(stage_ids) != {
+    if not stage_ids or len(stage_ids) != len(set(stage_ids)) or set(stage_ids) != {
         stage.id for stage in stages
     }:
         raise ValueError("Order must contain every active stage exactly once.")
     by_id = {stage.id: stage for stage in stages}
+    if not by_id[stage_ids[0]].is_initial or by_id[stage_ids[-1]].kind != "offer":
+        raise ValueError("Keep the initial step first and the offer step last.")
     for position, stage_id in enumerate(stage_ids):
         by_id[stage_id].position = position
 
@@ -345,16 +336,6 @@ def deactivate_stage(db: Session, job: Job, stage: JobStage) -> None:
     db.flush()
 
 
-def requirement_value(payload: JobRequirementCreate) -> dict[str, Any]:
-    return {
-        "label": payload.label,
-        "description": payload.description,
-        "minimum_value": payload.minimum_value,
-        "target_value": payload.target_value,
-        "evidence_policy": payload.evidence_policy,
-    }
-
-
 def duplicate_requirement(
     job: Job,
     payload: JobRequirementCreate,
@@ -363,7 +344,7 @@ def duplicate_requirement(
     key = (payload.category, payload.label.casefold())
     return any(
         item.id != exclude_id
-        and (item.requirement_type, requirement_payload(item)["label"].casefold()) == key
+        and (item.requirement_type, item.label.casefold()) == key
         for item in job.requirements
     )
 
@@ -377,15 +358,13 @@ def create_requirement(
     if duplicate_requirement(job, payload):
         raise DuplicateRequirementError(payload.label)
     position = payload.position
-    if not job.requirements and "position" not in payload.model_fields_set:
-        position = 0
-    elif "position" not in payload.model_fields_set:
-        position = max(item.position for item in job.requirements) + 1
+    if "position" not in payload.model_fields_set:
+        position = max((item.position for item in job.requirements), default=-1) + 1
     requirement = JobRequirement(
         job=job,
         requirement_type=payload.category,
-        value=requirement_value(payload),
-        importance=payload.weight,
+        label=payload.label,
+        description=payload.description,
         required=payload.required,
         position=position,
     )
@@ -404,10 +383,11 @@ def update_requirement(
     if duplicate_requirement(job, payload, requirement.id):
         raise DuplicateRequirementError(payload.label)
     requirement.requirement_type = payload.category
-    requirement.value = requirement_value(payload)
-    requirement.importance = payload.weight
+    requirement.label = payload.label
+    requirement.description = payload.description
     requirement.required = payload.required
-    requirement.position = payload.position
+    if "position" in payload.model_fields_set:
+        requirement.position = payload.position
     db.flush()
     return requirement
 
@@ -418,8 +398,6 @@ def delete_requirement(
     requirement: JobRequirement,
 ) -> None:
     ensure_editable(job)
-    if job.status == "open" and len(job.requirements) == 1:
-        raise JobStateError("An open job must keep at least one requirement.")
     db.delete(requirement)
 
 
@@ -433,8 +411,6 @@ def reorder_requirements(job: Job, requirement_ids: list[str]) -> None:
 
 
 def change_status(job: Job, status: str) -> None:
-    if status == "open" and not job.requirements:
-        raise JobStateError("Add at least one requirement before opening the job.")
     if status == "open":
         ensure_valid_pipeline(job)
     if job.status == "archived" and status != "draft":

@@ -31,17 +31,6 @@
   .import-original .document { height: min(34vh, 360px); }
   .import-form-scroll { height: auto; overflow: visible; }
 }
-@media (max-width: 600px) {
-  .cv-import:has(.import-save-ready) { padding-bottom: 64px; }
-  .cv-import .import-save-ready {
-    position: fixed;
-    right: 12px;
-    bottom: max(12px, env(safe-area-inset-bottom));
-    z-index: 5;
-    min-height: 44px;
-    box-shadow: 0 4px 16px rgba(31, 45, 69, .16);
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   .import-editor-section summary svg { transition: none; }
 }

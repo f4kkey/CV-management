@@ -22,7 +22,7 @@ export default function ApplicationTable({
         <th>Candidate</th><th>CV</th><th>Stage</th><th>Status</th><th>In stage since</th><th>Actions</th>
       </tr></thead>
       <tbody>{applications.map(application => {
-        const name = application.candidate.full_name || 'Unnamed candidate';
+        const name = application.candidate.full_name || application.candidate.primary_email || 'Unnamed candidate';
         return <React.Fragment key={application.id}>
           <tr>
             <td><input type="checkbox" aria-label={'Select ' + name}
@@ -59,7 +59,7 @@ export default function ApplicationTable({
                   {application.current_stage.kind === 'offer' && <button type="button" disabled={busy || !canProcess} onClick={() => onAction('hire', application)}>Hire</button>}
                   <button type="button" disabled={busy || !canProcess} onClick={() => onAction('reject', application)}>Reject</button>
                   <button type="button" disabled={busy || !canProcess} onClick={() => onAction('withdraw', application)}>Withdraw</button>
-                  <button type="button" disabled={busy || !canProcess} onClick={() => onAction('change-cv', application)}>Change CV</button>
+                  <button type="button" disabled={busy || !canProcess} onClick={() => onAction('change-cv', application)}>{application.cv_document ? 'Change CV' : 'Add CV'}</button>
                 </> : <button type="button" disabled={busy || !canProcess} onClick={() => onAction('reopen', application)}>Reopen</button>}
               </div>
             </details>}</td>

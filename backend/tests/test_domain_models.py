@@ -103,7 +103,7 @@ def test_candidate_job_pair_is_unique(session):
 @pytest.mark.parametrize(
     "record",
     [
-        JobRequirement(requirement_type="skill", value="Python", importance=6),
+        JobRequirement(requirement_type="unsupported", label="Python"),
         RankingResult(method="baseline", overall_score=101),
     ],
 )

@@ -36,7 +36,7 @@ export default function CandidateDetailPage() {
   const [selectedDocument, setSelectedDocument] = useState(null);
   const [applications, setApplications] = useState([]);
   const requestedTab = searchParams.get('tab');
-  const [tab, setTab] = useState(['profile', 'applications', 'cvs'].includes(requestedTab) ? requestedTab : 'profile');
+  const tab = ['profile', 'applications', 'cvs'].includes(requestedTab) ? requestedTab : 'profile';
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -46,16 +46,34 @@ export default function CandidateDetailPage() {
   const [error, setError] = useState('');
   const deleteDialog = useRef();
 
-  const load = () => api(`/candidates/${candidateId}`).then(value => {
+  const load = (signal) => api(`/candidates/${candidateId}`, signal ? { signal } : undefined).then(value => {
     setCandidate(value);
     setDraft(structuredClone(value.profile));
     setSelectedDocument(current => value.documents.find(item => item.id === (current?.id || requestedDocumentId)) || value.documents[0] || null);
     return value;
-  }).catch(problem => { setError(problem.message); return null; });
-  const loadApplications = () => api(`/candidates/${candidateId}/applications`).then(value => setApplications(value.items)).catch(problem => setError(problem.message));
-  useEffect(() => { load(); loadApplications(); }, [candidateId]);
+  }).catch(problem => {
+    if (problem.name !== 'AbortError') setError(problem.message);
+    return null;
+  });
+  const loadApplications = (signal) => api(`/candidates/${candidateId}/applications`, signal ? { signal } : undefined)
+    .then(value => setApplications(value.items))
+    .catch(problem => { if (problem.name !== 'AbortError') setError(problem.message); });
+  useEffect(() => {
+    const controller = new AbortController();
+    setCandidate(null);
+    setApplications([]);
+    setSelectedDocument(null);
+    setEditing(false);
+    setError('');
+    load(controller.signal);
+    loadApplications(controller.signal);
+    return () => controller.abort();
+  }, [candidateId]);
+  useEffect(() => {
+    if (!candidate || !requestedDocumentId) return;
+    setSelectedDocument(current => candidate.documents.find(item => item.id === requestedDocumentId) || current);
+  }, [candidate, requestedDocumentId]);
   function selectTab(value) {
-    setTab(value);
     const next = { tab: value };
     if (value === 'cvs' && selectedDocument?.id) next.document = selectedDocument.id;
     navigate({ search: new URLSearchParams(next).toString() }, { replace: true });
@@ -114,22 +132,24 @@ export default function CandidateDetailPage() {
     }
   }
 
-  if (!candidate) return <CandidateShell><div className="loading-line">{error || 'Loading candidate…'}</div></CandidateShell>;
+  if (!candidate) return <CandidateShell>{error
+    ? <div className="error" role="alert">{error}</div>
+    : <div className="loading-line" role="status">Loading candidate…</div>}</CandidateShell>;
 
   return <CandidateShell>
     <Link className="back-link" to="/candidates"><Icon name="arrowLeft" size={15} /> Candidates</Link>
     <div className="candidate-title">
       <div className="avatar large">{(candidate.full_name || '?')[0]}</div>
-      <div><h1>{candidate.full_name || 'Unnamed candidate'}</h1><p>{candidate.current_position || 'Position not provided'}{candidate.location ? ` · ${candidate.location}` : ''}</p></div>
+      <div><h1>{candidate.full_name || 'Unnamed candidate'}</h1>{(candidate.current_position || candidate.location) && <p>{[candidate.current_position, candidate.location].filter(Boolean).join(' · ')}</p>}</div>
       <div className="title-actions">
         {tab === 'profile' && <button className="secondary" onClick={() => setEditing(true)}>Edit profile</button>}
         <button className="delete-candidate" disabled={deleting} onClick={() => setConfirmingDelete(true)}>{deleting ? 'Deleting…' : 'Delete candidate'}</button>
       </div>
     </div>
     <div className="candidate-contact-summary" aria-label="Candidate summary">
-      <span><small>Email</small>{candidate.primary_email ? <a href={`mailto:${candidate.primary_email}`}>{candidate.primary_email}</a> : <strong>Not provided</strong>}</span>
-      <span><small>Phone</small>{candidate.primary_phone ? <a href={`tel:${candidate.primary_phone}`}>{candidate.primary_phone}</a> : <strong>Not provided</strong>}</span>
-      <span><small>Location</small><strong>{candidate.location || 'Not provided'}</strong></span>
+      <span><small>Email</small>{candidate.primary_email ? <a href={`mailto:${candidate.primary_email}`}>{candidate.primary_email}</a> : <strong aria-label="Email not provided">—</strong>}</span>
+      <span><small>Phone</small>{candidate.primary_phone ? <a href={`tel:${candidate.primary_phone}`}>{candidate.primary_phone}</a> : <strong aria-label="Phone not provided">—</strong>}</span>
+      <span><small>Location</small><strong>{candidate.location || '—'}</strong></span>
       <span><small>Applications</small><strong>{applications.length}</strong></span>
       <span><small>CV documents</small><strong>{candidate.documents.length}</strong></span>
     </div>
@@ -163,8 +183,8 @@ export default function CandidateDetailPage() {
     {tab === 'applications' && <section className="detail-card candidate-applications-panel">
       <div className="card-heading"><div><h2>Job applications</h2><p>Hiring progress is tracked separately for each job and selected CV.</p></div><span>{applications.length}</span></div>
       <div className="candidate-application-list">
-        {applications.map(application => <Link to={`/pipeline?job=${application.job.id}`} key={application.id}>
-          <span className="application-job"><strong>{application.job.title}</strong><small>{application.cv_document?.filename || 'CV unavailable'} · {application.source || 'Source not set'}</small></span>
+        {applications.map(application => <Link to={'/pipeline?' + new URLSearchParams({ job: application.job.id, application: application.id, stage: application.current_stage.id, status: application.status })} key={application.id}>
+          <span className="application-job"><strong>{application.job.title}</strong><small>{[application.cv_document?.filename || 'No CV attached', application.source].filter(Boolean).join(' · ')}</small></span>
           <span><small>Current stage</small><strong>{application.current_stage.name}</strong></span>
           <span><small>Status</small><strong className={`application-status ${application.status}`}>{application.status}</strong></span>
           <span><small>Applied</small><strong>{new Date(application.applied_at).toLocaleDateString()}</strong></span>

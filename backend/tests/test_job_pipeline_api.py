@@ -36,7 +36,11 @@ def test_stage_configuration_guards_and_history_snapshot(app_client):
         f"/api/jobs/{job['id']}/stages/order",
         json={"stage_ids": [stages[0]["id"]]},
     ).status_code == 422
-    reordered = list(reversed([item["id"] for item in stages]))
+    ids = [item["id"] for item in stages]
+    assert client.put(
+        f"/api/jobs/{job['id']}/stages/order", json={"stage_ids": list(reversed(ids))}
+    ).status_code == 422
+    reordered = [ids[0], *reversed(ids[1:-1]), ids[-1]]
     assert client.put(
         f"/api/jobs/{job['id']}/stages/order", json={"stage_ids": reordered}
     ).status_code == 200

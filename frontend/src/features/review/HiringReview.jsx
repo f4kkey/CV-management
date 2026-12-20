@@ -1,64 +1,73 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import CandidateShell from '../../app/layout/CandidateShell';
-import { api } from '../../shared/api/api';
+import { StageNavigation, usePipelineData } from '../pipeline/JobApplications';
 
 export default function HiringReview() {
   const { jobId } = useParams();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
+  const [selected, setSelected] = useState(null);
   const page = Math.max(1, Number.parseInt(params.get('page'), 10) || 1);
-  const path = jobId ? `/review/jobs/${jobId}/pipeline?page=${page}` : '/review/jobs';
-  const [result, setResult] = useState(null);
+  const base = '/review/jobs/' + jobId + '/pipeline';
+  const summary = usePipelineData(jobId ? base + '?page=1' : '/review/jobs');
+  const stages = summary?.data?.stages?.filter(stage => stage.active) || [];
+  const requested = params.get('stage');
+  const stage = requested === 'completed' || stages.some(item => item.id === requested)
+    ? requested : stages[0]?.id || 'completed';
+  const filters = new URLSearchParams({ page: String(page), status: stage === 'completed' ? 'completed' : 'active' });
+  if (stage !== 'completed') filters.set('stage_id', stage);
+  const list = usePipelineData(jobId && summary?.data ? base + '?' + filters : null);
+  const job = summary?.data?.job;
+  const person = list?.data?.applications.find(item => item.id === selected);
+  const metadata = job && [job.department, job.location].filter(Boolean).join(' · ');
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api(path, { signal: controller.signal }).then(data => setResult({ path, data })).catch(problem => {
-      if (problem.name !== 'AbortError') {
-        setResult({ path, error: problem.status === 404 ? 'This job is no longer available to you.' : problem.message });
-      }
-    });
-    return () => controller.abort();
-  }, [path]);
+  function open(step, nextPage = 1) {
+    setSelected(null);
+    setParams({ stage: step, page: nextPage });
+  }
 
-  const current = result?.path === path ? result : null;
-  const data = current?.data;
-  const detail = jobId && data;
-  const stageNames = new Map(detail ? data.stages.map(stage => [stage.id, stage.name]) : []);
-  return <CandidateShell>
-    {jobId && <Link className="back-link" to="/review">Assigned jobs</Link>}
-    <header className="page-header"><div><h1>{detail ? data.job.title : jobId ? 'Job pipeline' : 'Assigned jobs'}</h1>
-      {detail && <p>{[data.job.department, data.job.location, data.job.status].filter(Boolean).join(' · ')}</p>}
-    </div></header>
-    {!current && <p role="status" className="loading-line">Loading {jobId ? 'pipeline' : 'jobs'}…</p>}
-    {current?.error && <p className="error" role="alert">{current.error}</p>}
-    {detail && <>
-      <div className="review-stages" aria-label="Hiring stages">
-        {data.stages.filter(stage => stage.active).map(stage => <span key={stage.id}>{stage.name}</span>)}
-      </div>
-      <section className="detail-card permissions-table" aria-label="Applications">
-        {data.applications.length ? <table>
-          <thead><tr><th scope="col">Candidate</th><th scope="col">Stage</th><th scope="col">Status</th><th scope="col">Selected CV</th></tr></thead>
-          <tbody>{data.applications.map(item => <tr key={item.id}>
-            <th scope="row">{item.candidate_name || 'Unnamed candidate'}</th>
-            <td>{stageNames.get(item.stage_id) || '—'}</td><td className="review-status">{item.status}</td>
-            <td>{item.cv_url ? <a href={item.cv_url} target="_blank" rel="noreferrer">{item.cv_name}</a> : 'No CV selected'}</td>
-          </tr>)}</tbody>
-        </table> : <p>{data.total ? 'There are no applications on this page.' : 'No applications yet.'}</p>}
-      </section>
-      {(page > 1 || data.total > data.page_size) && <nav className="review-pages" aria-label="Application pages">
-        {page > 1 && <Link className="button secondary" to={`?page=${page - 1}`}>Previous</Link>}
+  const applications = <div className="stage-list">
+    {list?.error && <p className="error" role="alert">{list.error.message}</p>}
+    {!list && <p role="status">Loading applications…</p>}
+    {list?.data?.applications.length === 0 && <p>No applications in this step.</p>}
+    <ul className="stage-people">{list?.data?.applications.map(item => <li key={item.id}>
+      <button type="button" aria-current={item.id === selected ? 'true' : undefined} onClick={() => setSelected(item.id)}>
+        {item.candidate_name || 'Unnamed candidate'}
+      </button>
+    </li>)}</ul>
+    {list?.data && (page > 1 || page * list.data.page_size < list.data.total) &&
+      <nav className="stage-actions" aria-label="Application pages">
+        <button className="secondary" disabled={page === 1} onClick={() => open(stage, page - 1)}>Previous</button>
         <span>Page {page}</span>
-        {page * data.page_size < data.total && <Link className="button secondary" to={`?page=${page + 1}`}>Next</Link>}
+        <button className="secondary" disabled={page * list.data.page_size >= list.data.total}
+          onClick={() => open(stage, page + 1)}>Next</button>
       </nav>}
+  </div>;
+
+  return <CandidateShell>
+    {jobId && <Link className="back-link" to="/review">‹ Assigned jobs</Link>}
+    <header className="page-header"><div><h1>{job?.title || (jobId ? 'Job pipeline' : 'Assigned jobs')}</h1>
+      {metadata && <p>{metadata}</p>}</div></header>
+    {!summary && <p className="loading-line" role="status">Loading {jobId ? 'pipeline' : 'jobs'}…</p>}
+    {summary?.error && <p className="error" role="alert">{summary.error.status === 404 ? 'This job is no longer available to you.' : summary.error.message}</p>}
+    {job && <>
+      <StageNavigation stages={stages} selected={stage} onSelect={step => { if (step !== stage) open(step); }} />
+      <div className={'stage-workspace' + (person ? ' stage-workspace-inspecting' : '')}>
+      <section className="stage-groups" aria-label="Applications in selected step">{applications}</section>
+      {person && <div className="stage-inspection">
+        <button type="button" className="text-button" onClick={() => setSelected(null)}>Back to applications</button>
+        <section className="application-inspector" aria-label="Application details">
+          <h3>{person.candidate_name || 'Unnamed candidate'}</h3>
+          <p>{stages.find(item => item.id === person.stage_id)?.name} · {person.status}</p>
+          <h4>Selected CV</h4>
+          {person.cv_url ? <a href={person.cv_url} target="_blank" rel="noreferrer">{person.cv_name}</a> : <p>No CV selected.</p>}
+        </section>
+      </div>}
+      </div>
     </>}
-    {!jobId && data && <section className="detail-card permissions-table" aria-label="Assigned jobs">
-      {data.length ? <table>
-        <thead><tr><th scope="col">Job</th><th scope="col">Department</th><th scope="col">Location</th><th scope="col">Status</th></tr></thead>
-        <tbody>{data.map(job => <tr key={job.id}>
-          <th scope="row"><Link to={`/review/${job.id}`}>{job.title}</Link></th>
-          <td>{job.department || '—'}</td><td>{job.location || '—'}</td><td className="review-status">{job.status}</td>
-        </tr>)}</tbody>
-      </table> : <p>Your administrator has not assigned any jobs to you yet.</p>}
-    </section>}
+    {!jobId && summary?.data && <ul className="stage-people" aria-label="Assigned jobs">
+      {summary.data.map(job => <li key={job.id}><Link className="button secondary" to={'/review/' + job.id}>{job.title}</Link></li>)}
+    </ul>}
+    {!jobId && summary?.data?.length === 0 && <p>No jobs assigned yet.</p>}
   </CandidateShell>;
 }

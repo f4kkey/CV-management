@@ -200,17 +200,11 @@ class JobRequirementCreate(DomainModel):
     label: str = Field(min_length=1, max_length=255)
     description: str = Field(default="", max_length=5000)
     required: bool = False
-    weight: int = Field(default=3, ge=1, le=5)
-    minimum_value: float | None = Field(default=None, ge=0)
-    target_value: str | None = Field(default=None, max_length=255)
-    evidence_policy: Literal["profile", "cv", "recruiter"] = "profile"
     position: int = Field(default=0, ge=0)
 
-    @field_validator("label", "target_value")
+    @field_validator("label")
     @classmethod
-    def clean_text(cls, value: str | None):
-        if value is None:
-            return None
+    def clean_text(cls, value: str):
         cleaned = " ".join(value.split())
         if not cleaned:
             raise ValueError("Value cannot be blank.")
@@ -224,7 +218,6 @@ class JobRequirementUpdate(JobRequirementCreate):
 class JobRequirementRead(JobRequirementCreate):
     id: str
     job_id: str
-    normalized_weight: float
     created_at: datetime
     updated_at: datetime
 
@@ -334,23 +327,38 @@ class DispositionReasonRead(DomainModel):
 class ApplicationCreate(DomainModel):
     candidate_id: str
     job_id: str
-    cv_document_id: str
+    cv_document_id: str | None = None
     source: str | None = Field(default=None, max_length=100)
-    manual_priority: int | None = Field(default=None, ge=1, le=5)
 
 
 class JobApplicationCreate(DomainModel):
     candidate_id: str
-    cv_document_id: str
+    cv_document_id: str | None = None
     source: str | None = Field(default=None, max_length=100)
-    manual_priority: int | None = Field(default=None, ge=1, le=5)
+
+
+class ManualJobApplicationCreate(DomainModel):
+    full_name: str | None = Field(default=None, max_length=255)
+    email: str | None = Field(default=None, max_length=254, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+    phone: str | None = Field(default=None, max_length=50)
+    source: str | None = Field(default=None, max_length=100)
+
+    @field_validator("full_name", "email", "phone", mode="before")
+    @classmethod
+    def strip_contact(cls, value: str | None):
+        return (value.strip() or None) if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def require_name_or_email(self):
+        if not self.full_name and not self.email:
+            raise ValueError("Enter a name or email address.")
+        return self
 
 
 class ApplicationUpdate(DomainModel):
     cv_document_id: str | None = None
     expected_cv_document_id: str | None = None
     source: str | None = Field(default=None, max_length=100)
-    manual_priority: int | None = Field(default=None, ge=1, le=5)
 
     @model_validator(mode="after")
     def cv_is_not_null(self):
@@ -366,6 +374,8 @@ class ApplicationUpdate(DomainModel):
 
 class ApplicationStageChange(DomainModel):
     stage_id: str
+    expected_stage_id: str | None = None
+    next_only: bool = False
     note: str | None = Field(default=None, max_length=2000)
 
 
@@ -402,6 +412,7 @@ class ApplicationHire(DomainModel):
 class ApplicationCandidateSummary(DomainModel):
     id: str
     full_name: str | None
+    primary_email: str | None = None
     current_position: str | None
     location: str | None
 
@@ -440,7 +451,6 @@ class ApplicationRead(DomainModel):
     status: ApplicationStatus
     disposition_reason: ApplicationReasonSummary | None
     source: str | None
-    manual_priority: int | None
     applied_at: datetime
     stage_changed_at: datetime
     status_changed_at: datetime

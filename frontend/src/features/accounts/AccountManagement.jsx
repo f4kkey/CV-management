@@ -68,7 +68,7 @@ export default function AccountManagement() {
       <button type="button" disabled={!accounts || !!editing} onClick={() => { setFeedback(''); setEditing('new'); }}>Add account</button>
     </header>
     {error && <p className="error" role="alert">{error}</p>}
-    {feedback && <p role="status">{feedback}</p>}
+    {feedback && <p className="success" role="status">{feedback}</p>}
     {!accounts && !error && <p role="status" className="loading-line">Loading accounts…</p>}
     {editing && <form key={creating ? 'new' : editing.id} className="detail-card account-editor" onSubmit={save}>
       <h2>{creating ? 'New account' : `Edit ${editing.username}`}</h2>

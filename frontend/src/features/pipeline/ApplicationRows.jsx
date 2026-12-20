@@ -10,8 +10,8 @@ function timeInStage(value) {
   return `${days} day${days === 1 ? '' : 's'}`;
 }
 
-export function ApplicationCard({ application, stages, busy, history, onMove, onAction, onHistory }) {
-  const name = application.candidate.full_name || 'Unnamed candidate';
+export function ApplicationCard({ application, stages, busy, history, onMove, onAction, onHistory, onInspect }) {
+  const name = application.candidate.full_name || application.candidate.primary_email || 'Unnamed candidate';
   const disabled = busy || !['open', 'paused'].includes(application.job.status);
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, isDragging } = useDraggable({
     id: application.id, disabled, data: { application },
@@ -22,11 +22,10 @@ export function ApplicationCard({ application, stages, busy, history, onMove, on
         {...attributes} {...listeners} aria-label={'Drag ' + name + ' to another stage'}>
         <Icon name="grip" size={18} />
       </button>
-      <Link to={`/candidates/${application.candidate.id}`}>
+      <button type="button" className="application-name pipeline-card-name" onClick={() => onInspect(application.id)}>
         <strong>{name}</strong>
-        <small>{application.candidate.current_position || application.candidate.location || 'Position not provided'}</small>
-      </Link>
-      {application.manual_priority && <b title="Manual priority">P{application.manual_priority}</b>}
+        <small>{application.candidate.current_position || application.candidate.location}</small>
+      </button>
     </div>
     <dl className="pipeline-card-meta">
       <div><dt>CV</dt><dd>{application.cv_document
@@ -45,13 +44,13 @@ export function ApplicationCard({ application, stages, busy, history, onMove, on
       >
         {stages.map(stage => <option key={stage.id} value={stage.id}>{stage.name}</option>)}
       </select>
-      {application.current_stage.kind === 'offer' && <button type="button" disabled={busy} onClick={() => onAction('hire', application)}>Hire</button>}
+      {application.current_stage.kind === 'offer' && <button type="button" disabled={disabled} onClick={() => onAction('hire', application)}>Hire</button>}
       <details className="pipeline-card-menu">
         <summary aria-label={`More actions for ${name}`}>More</summary>
         <div>
-          <button type="button" onClick={() => onAction('reject', application)}>Reject</button>
-          <button type="button" onClick={() => onAction('withdraw', application)}>Withdraw</button>
-          <button type="button" disabled={busy || !['open', 'paused'].includes(application.job.status)} onClick={() => onAction('change-cv', application)}>Change CV</button>
+          <button type="button" disabled={disabled} onClick={() => onAction('reject', application)}>Reject</button>
+          <button type="button" disabled={disabled} onClick={() => onAction('withdraw', application)}>Withdraw</button>
+          <button type="button" disabled={busy || !['open', 'paused'].includes(application.job.status)} onClick={() => onAction('change-cv', application)}>{application.cv_document ? 'Change CV' : 'Add CV'}</button>
           <button type="button" onClick={() => onHistory(application.id)}>History</button>
         </div>
       </details>
@@ -61,7 +60,7 @@ export function ApplicationCard({ application, stages, busy, history, onMove, on
 }
 
 export function CompletedRow({ application, history, onAction, onHistory }) {
-  const name = application.candidate.full_name || 'Unnamed candidate';
+  const name = application.candidate.full_name || application.candidate.primary_email || 'Unnamed candidate';
   return <React.Fragment>
     <div className="completed-row">
       <Link to={`/candidates/${application.candidate.id}`}><strong>{name}</strong><small>{application.candidate.current_position || 'Position not provided'}</small></Link>

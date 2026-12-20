@@ -39,7 +39,6 @@ def create_application(client, job, candidate, document):
             "candidate_id": candidate["id"],
             "cv_document_id": document["id"],
             "source": "Referral",
-            "manual_priority": 4,
         },
     )
 
@@ -56,6 +55,32 @@ def reason(client, outcome):
     return client.get(
         "/api/disposition-reasons", params={"outcome": outcome}
     ).json()[0]
+
+
+def test_next_step_rejects_skips_and_stale_stage_without_extra_history(app_client):
+    client, _, _ = app_client
+    job = open_job(client)
+    candidate, document = candidate_with_cv(client)
+    created = create_application(client, job, candidate, document).json()
+    initial = created["current_stage"]["id"]
+    screening = stage(client, job, "Screening")["id"]
+    offer = stage(client, job, "Offer")["id"]
+    base = f"/api/applications/{created['id']}"
+    def move(target):
+        return client.post(base + "/stage", json={
+            "stage_id": target, "expected_stage_id": initial, "next_only": True,
+        })
+
+    assert move(offer).status_code == 409
+    assert move(screening).status_code == 200
+    assert move(screening).status_code == 409
+    history = client.get(base + "/history").json()
+    assert [event["event_type"] for event in history].count("moved") == 1
+
+    client.post(base + "/reject", json={"reason_id": reason(client, "rejected")["id"]})
+    endpoint = f"/api/jobs/{job['id']}/applications"
+    assert client.get(endpoint, params={"status": "completed"}).json()["total"] == 1
+    assert client.get(endpoint, params={"status": "active"}).json()["total"] == 0
 
 
 def test_application_creation_listing_and_independent_job_stages(app_client):
@@ -282,3 +307,42 @@ def test_legacy_application_can_select_first_cv(app_client):
     assert event["event_type"] == "cv_changed"
     assert event["from_cv_document_id"] is None
     assert event["to_cv_document_id"] == document["id"]
+
+
+def test_manual_application_can_start_without_cv_and_attach_it_later(app_client):
+    client, _, _ = app_client
+    job = open_job(client)
+    endpoint = f"/api/jobs/{job['id']}/applications"
+    assert client.post(endpoint, json={"phone": "1234"}).status_code == 422
+
+    created = client.post(endpoint, json={
+        "full_name": "Test Candidate", "email": "test-candidate@example.test",
+        "source": "Referral",
+    })
+    assert created.status_code == 201, created.text
+    application = created.json()
+    assert application["cv_document"] is None
+    assert application["current_stage"]["name"] == "Application Review"
+
+    duplicate = client.post(endpoint, json={"email": "TEST-CANDIDATE@example.test"})
+    assert duplicate.status_code == 409
+    assert duplicate.json()["detail"]["candidate_ids"] == [application["candidate"]["id"]]
+
+    imported = client.post(
+        "/api/extractions/import",
+        data={"profile": "{}", "candidate_id": application["candidate"]["id"]},
+        files={"file": ("attached.txt", b"Candidate CV", "text/plain")},
+    )
+    assert imported.status_code == 201, imported.text
+    attached = client.patch(
+        f"/api/applications/{application['id']}",
+        json={"cv_document_id": imported.json()["document_id"], "expected_cv_document_id": None},
+    )
+    assert attached.status_code == 200, attached.text
+    assert attached.json()["cv_document"]["filename"] == "attached.txt"
+    history = client.get(f"/api/applications/{application['id']}/history").json()
+    assert any(item["event_type"] == "cv_changed" for item in history)
+
+    client.post(f"/api/jobs/{job['id']}/close")
+    assert client.post(endpoint, json={"full_name": "Job closed"}).status_code == 409
+    assert client.get("/api/candidates", params={"q": "Job closed"}).json()["total"] == 0

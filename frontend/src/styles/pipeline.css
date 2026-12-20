@@ -38,12 +38,10 @@
 .pipeline-column > header > b { min-width: 24px; border-radius: 12px; padding: 4px 7px; background: white; text-align: center; font-size: 9px; }
 .pipeline-column > div { padding: 8px; display: grid; gap: 8px; }
 .pipeline-card { border: 1px solid #d9e0ea; border-radius: 10px; padding: 11px; background: white; box-shadow: 0 5px 14px rgba(31,45,69,.06); }
-.pipeline-card-top { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; align-items: center; gap: 9px; }
-.pipeline-card-top > a { min-width: 0; display: grid; gap: 3px; text-decoration: none; }
+.pipeline-card-top { display: grid; grid-template-columns: 34px minmax(0, 1fr); align-items: center; gap: 9px; }
 .pipeline-card-top strong, .pipeline-card-top small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pipeline-card-top strong { font-size: 11px; }
 .pipeline-card-top small { color: var(--muted); font-size: 9px; }
-.pipeline-card-top > b { color: var(--amber); font-size: 9px; }
 .pipeline-card-meta { margin: 10px 0; display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px; }
 .pipeline-card-meta div { min-width: 0; display: grid; gap: 2px; }
 .pipeline-card-meta dt { color: var(--subtle); font-size: 8px; }
@@ -113,7 +111,7 @@
 .pipeline-bulk-actions { position: sticky; top: 8px; z-index: 9; display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; padding: 12px 16px; border: 1px solid #b5ccd9; border-radius: 8px; background: #eaf3f7; font-size: 13px; }
 .pipeline-pagination { display: flex; justify-content: flex-end; gap: 12px; align-items: center; flex-wrap: wrap; margin: 14px 0; font-size: 12px; }
 .pipeline-pagination > span:first-child { margin-right: auto; color: var(--muted); }
-.application-notice { color: #206449; font-size: 13px; }
+.application-notice { margin: 0 0 12px; border: 1px solid #b9dfcf; border-radius: 8px; padding: 10px 12px; background: var(--green-soft); color: #206449; font-size: 12px; }
 .application-inspector { min-width: 0; background: white; border: 1px solid var(--line); border-radius: 9px; padding: 18px; }
 .application-inspector > header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .application-inspector h3 { margin: 0; font-size: 18px; }
@@ -151,8 +149,44 @@
   .pipeline-heading { align-items: flex-start; flex-direction: column; gap: 12px; }
   .pipeline-bulk-actions { position: static; }
   .pipeline-controls { gap: 10px; }
+  .pipeline-board { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: minmax(0, 1fr); overflow-x: visible; scroll-snap-type: none; }
+  .pipeline-column { min-height: 0; scroll-snap-align: none; }
+  .pipeline-column:has(.pipeline-empty) > div { padding: 0; }
+  .pipeline-column:has(.pipeline-empty) .pipeline-empty { margin: 0; padding: 10px 12px; text-align: left; }
+  .pipeline-card-top { grid-template-columns: minmax(0, 1fr); }
+  .pipeline-card-top .drag-handle { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .stage-settings-list > div { transition: none !important; }
   .pipeline-loading i { animation: none; }
+}
+
+.application-intake-options {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.application-intake-options [aria-pressed="true"] {
+  background: var(--blue-soft, #edf3ff);
+  border-color: var(--blue);
+}
+
+.application-candidate-picker { min-width: 0; }
+.application-candidate-picker .candidate-options { margin-top: 6px; }
+.pipeline-card-name {
+  min-width: 0;
+  text-align: left;
+  display: grid;
+  justify-content: stretch;
+  justify-items: start;
+  padding-inline: 0;
+  gap: 4px;
+}
+.pipeline-card-name small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

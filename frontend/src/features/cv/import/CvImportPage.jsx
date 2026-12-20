@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { api } from '../../../shared/api/api';
+import { api, jsonOptions } from '../../../shared/api/api';
 import CandidateShell from '../../../app/layout/CandidateShell';
 import Icon from '../../../shared/ui/Icon';
 import PdfPreview from '../preview/PdfPreview';
@@ -32,7 +32,7 @@ function withSuggestions(draft, suggestions) {
   return result;
 }
 
-function ImportWorkspace({ candidateId }) {
+function ImportWorkspace({ candidateId, jobId, applicationId }) {
   const navigate = useNavigate();
   const input = useRef();
   const request = useRef(null);
@@ -40,6 +40,8 @@ function ImportWorkspace({ candidateId }) {
   const [replacement, setReplacement] = useState(null);
   const [profile, setProfile] = useState({});
   const [candidate, setCandidate] = useState(null);
+  const [savedCv, setSavedCv] = useState(null);
+  const [jobTitle, setJobTitle] = useState('');
   const [candidateError, setCandidateError] = useState('');
   const [operation, setOperation] = useState('');
   const [message, setMessage] = useState('');
@@ -57,16 +59,26 @@ function ImportWorkspace({ candidateId }) {
     return () => controller.abort();
   }, [candidateId]);
 
+  useEffect(() => {
+    if (!jobId) return;
+    const controller = new AbortController();
+    api('/jobs/' + encodeURIComponent(jobId), { signal: controller.signal })
+      .then(job => setJobTitle(job.title))
+      .catch(problem => { if (!controller.signal.aborted) setError(problem.message); });
+    return () => controller.abort();
+  }, [jobId]);
+
   function useFile(selected) {
     setFile(selected);
     setReplacement(null);
     setProfile({});
+    setSavedCv(null);
     setMessage('');
     setError('');
   }
 
   function choose(selected) {
-    if (!selected || operation) return;
+    if (!selected || operation || savedCv) return;
     if (!/\.(pdf|txt|md)$/i.test(selected.name)) return setError('Choose a PDF, TXT or Markdown file.');
     if (!selected.size || selected.size > 25 * 1024 * 1024) {
       return setError('Choose a non-empty file up to 25 MB.');
@@ -98,11 +110,45 @@ function ImportWorkspace({ candidateId }) {
       if (candidateId) form.append('candidate_id', candidateId);
     }
     try {
-      const result = await api('/extractions/' + action, {
+      if (saving && applicationId) {
+        const application = await api('/applications/' + encodeURIComponent(applicationId), { signal: controller.signal });
+        if (application.job.id !== jobId || application.candidate.id !== candidateId) {
+          throw new Error('The CV and application are for different records.');
+        }
+        if (application.cv_document && application.cv_document.id !== savedCv?.document_id) {
+          throw new Error('This application already has a CV. Open the pipeline to choose which one to use.');
+        }
+      }
+      const result = saving && savedCv ? savedCv : await api('/extractions/' + action, {
         method: 'POST', body: form, signal: controller.signal,
       });
       if (controller.signal.aborted) return;
       if (saving) {
+        if (applicationId && candidateId && jobId) {
+          setSavedCv(result);
+          const application = await api('/applications/' + encodeURIComponent(applicationId), { signal: controller.signal });
+          if (application.job.id !== jobId || application.candidate.id !== candidateId) {
+            throw new Error('The saved CV and application are for different records.');
+          }
+          if (application.cv_document && application.cv_document.id !== result.document_id) {
+            throw new Error('This application already has a CV. Open the pipeline to choose which one to use.');
+          }
+          if (!application.cv_document) {
+            await api('/applications/' + encodeURIComponent(applicationId), {
+              ...jsonOptions('PATCH', { cv_document_id: result.document_id, expected_cv_document_id: null }),
+              signal: controller.signal,
+            });
+          }
+          navigate('/pipeline?' + new URLSearchParams({ job: jobId, application: applicationId }), { replace: true });
+          return;
+        }
+        if (jobId) {
+          const next = result.candidate_id
+            ? '/pipeline?' + new URLSearchParams({ job: jobId, add: '1', candidate: result.candidate_id, cv: result.document_id })
+            : '/cvs?' + new URLSearchParams({ cv: result.id, job: jobId });
+          navigate(next, { replace: true });
+          return;
+        }
         const destination = candidateId
           ? '/candidates/' + encodeURIComponent(candidateId) + '?tab=cvs&document=' + encodeURIComponent(result.id)
           : '/cvs?cv=' + encodeURIComponent(result.id);
@@ -121,18 +167,19 @@ function ImportWorkspace({ candidateId }) {
 
   const candidateUnavailable = candidateId && (!candidate || candidate.archived_at);
   const title = candidate?.full_name || 'Unnamed candidate';
-  const back = candidateId ? '/candidates/' + encodeURIComponent(candidateId) + '?tab=cvs' : '/cvs';
+  const back = jobId ? '/pipeline?' + new URLSearchParams({ job: jobId }) : candidateId ? '/candidates/' + encodeURIComponent(candidateId) + '?tab=cvs' : '/cvs';
   return <CandidateShell>
     <div className="cv-import">
       <header className="page-header">
         <div>
           <h1>Import CV</h1>
+          {jobTitle && <p>Job: <strong>{jobTitle}</strong></p>}
           {candidate && <p>Adding a CV for <strong>{title}</strong></p>}
         </div>
         <div className="page-actions">
-          <Link className="button secondary" to={back}>{candidateId ? 'Back to candidate' : 'CV library'}</Link>
-          <button type="submit" form={profileForm} className={file ? "import-save-ready" : undefined} disabled={!file || !!operation || !!replacement || !!candidateUnavailable}>
-            {operation === 'import' ? 'Saving CV…' : 'Save to library'}
+          <Link className="button secondary" to={back}>{jobId ? 'Back to pipeline' : candidateId ? 'Back to candidate' : 'CV library'}</Link>
+          <button type="submit" form={profileForm} disabled={!file || !!operation || !!replacement || !!candidateUnavailable}>
+            {operation === 'import' ? 'Saving CV…' : jobId ? 'Save and continue' : 'Save to library'}
           </button>
         </div>
       </header>
@@ -157,7 +204,7 @@ function ImportWorkspace({ candidateId }) {
               <h2 id="import-original-title">Original document</h2>
               {file && <small title={file.name}>{file.name}</small>}
             </div>
-            {file && <button className="text-button" type="button" disabled={!!operation || !!replacement} onClick={() => input.current.click()}>Change file</button>}
+            {file && <button className="text-button" type="button" disabled={!!operation || !!replacement || !!savedCv} onClick={() => input.current.click()}>Change file</button>}
           </header>
           <div className="document" onDragOver={event => event.preventDefault()} onDrop={event => {
             event.preventDefault();
@@ -197,5 +244,7 @@ function ImportWorkspace({ candidateId }) {
 export default function CvImportPage() {
   const [params] = useSearchParams();
   const candidateId = params.get('candidate');
-  return <ImportWorkspace key={candidateId || 'new'} candidateId={candidateId} />;
+  const jobId = params.get('job');
+  const applicationId = params.get('application');
+  return <ImportWorkspace key={[candidateId, jobId, applicationId].join(':')} candidateId={candidateId} jobId={jobId} applicationId={applicationId} />;
 }

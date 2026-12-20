@@ -6,11 +6,12 @@ import Icon from '../../shared/ui/Icon';
 
 function CandidateRow({ candidate }) {
   const name = candidate.full_name || 'Unnamed candidate';
+  const contact = candidate.primary_email || candidate.primary_phone;
   return <Link className="candidate-row" to={`/candidates/${candidate.id}`}>
     <span className="avatar">{name.slice(0, 1).toUpperCase()}</span>
-    <span className="candidate-primary"><strong>{name}</strong><small>{candidate.current_position || 'Position not provided'}</small></span>
-    <span className="candidate-contact"><strong>{candidate.location || 'Location not provided'}</strong><small>{candidate.primary_email || candidate.primary_phone || 'No contact information'}</small></span>
-    <span className="candidate-skill-list">{candidate.skills.slice(0, 3).map(skill => <i key={skill}>{skill}</i>)}{!candidate.skills.length && <small>No skills listed</small>}</span>
+    <span className="candidate-primary"><strong>{name}</strong>{candidate.current_position && <small>{candidate.current_position}</small>}</span>
+    <span className="candidate-contact">{candidate.location && <strong>{candidate.location}</strong>}{contact ? <small>{contact}</small> : <small aria-label="No contact information">—</small>}</span>
+    <span className="candidate-skill-list">{candidate.skills.slice(0, 3).map(skill => <i key={skill}>{skill}</i>)}{!candidate.skills.length && <small aria-label="No skills listed">—</small>}</span>
     <span className="application-cell"><strong>{candidate.active_application_count || 0}</strong><small>{candidate.application_count === 1 ? '1 application' : `${candidate.application_count || 0} applications`}</small></span>
     <span className="candidate-document-count"><strong>{candidate.document_count}</strong><small>CVs</small></span>
     <Icon name="arrow" size={16} />
@@ -38,7 +39,7 @@ export default function CandidateListPage() {
       setLoading(true);
       api(`/candidates?${params}`, { signal: controller.signal }).then(value => { setData(value); setError(''); })
         .catch(problem => { if (problem.name !== 'AbortError') setError(problem.message); })
-        .finally(() => setLoading(false));
+        .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     }, 200);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [query, skill, location, sort, page]);

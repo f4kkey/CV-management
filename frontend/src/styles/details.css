@@ -105,10 +105,8 @@
 .requirements-card { overflow: hidden; }
 .requirement-form { border-bottom: 1px solid var(--line); background: #f8fafc; }
 .editor-actions { padding: 0 16px 16px; display: flex; justify-content: flex-end; gap: 8px; }
-.requirement-list article { padding: 15px 16px; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: 84px minmax(0, 1fr) auto; align-items: start; gap: 16px; }
-.requirement-weight { display: grid; gap: 3px; }
-.requirement-weight strong { color: var(--blue-dark); font-size: 15px; }
-.requirement-weight small, .requirement-heading small { color: var(--muted); font-size: 9px; }
+.requirement-list article { padding: 15px 16px; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 16px; }
+.requirement-heading small { color: var(--muted); font-size: 9px; }
 .requirement-heading { display: flex; gap: 8px; align-items: center; }
 .requirement-heading span { border-radius: 4px; padding: 3px 6px; font-size: 8px; font-weight: 750; text-transform: uppercase; }
 .requirement-heading .required { background: var(--amber-soft); color: var(--amber); }
@@ -117,3 +115,7 @@
 .requirement-list p { margin: 5px 0; color: var(--muted); font-size: 11px; }
 .requirement-actions { display: flex; gap: 8px; }
 
+
+.job-fields { min-width: 0; margin: 0; border: 0; }
+.job-form-actions { padding-inline: 16px; }
+.page-header + .job-form { margin-bottom: 16px; }

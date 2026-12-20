@@ -69,7 +69,9 @@ export default function OverviewPage() {
       <aside className="workspace-section activity-panel">
         <div className="section-heading"><div><h2>Recent movement</h2><p>Latest active applications.</p></div><Link to="/pipeline">Open pipeline <Icon name="arrow" size={15} /></Link></div>
         <div className="activity-list">
-          {data.applications.map(application => <Link to={`/pipeline?job=${application.job.id}`} key={application.id}>
+          {data.applications.map(application => <Link to={'/pipeline?' + new URLSearchParams({
+            job: application.job.id, stage: application.current_stage.id, application: application.id,
+          })} key={application.id}>
             <span className="avatar compact-avatar">{(application.candidate.full_name || '?')[0].toUpperCase()}</span>
             <span><strong>{application.candidate.full_name || 'Unnamed candidate'}</strong><small>{application.job.title}</small></span>
             <span className="activity-stage"><b>{application.current_stage.name}</b><small>{formatRelative(application.stage_changed_at)}</small></span>

@@ -151,7 +151,9 @@ export default function CvResults({ job, busy, onDownload, onSave, onAssign, onC
     setMessage('');
   }, [job?.id]);
 
-  if (!job?.profile) {
+  const cvProfile = job?.document_profile === undefined ? job?.profile : job.document_profile;
+  const shownProfile = editing ? draft : cvProfile;
+  if (!job || (!cvProfile && !job.candidate_id)) {
     return <div className="empty">
       <h3>{busy ? 'Reading CV…' : job?.status === 'failed' ? 'Extraction failed' : 'No results'}</h3>
       {job?.error && <p>{job.error}</p>}
@@ -179,15 +181,17 @@ export default function CvResults({ job, busy, onDownload, onSave, onAssign, onC
             }
           }}>{saving ? 'Saving…' : 'Save changes'}</button>
         </> : <>
-          <button className="text-button" type="button" onClick={() => { setDraft(clone(job.profile)); setEditing(true); setMessage(''); }}>Edit</button>
-          <button className="text-button" type="button" onClick={onDownload}>Export JSON <Icon name="download" size={14} /></button>
+          {job.candidate_id && job.profile && <button className="text-button" type="button" onClick={() => { setDraft(clone(job.profile)); setEditing(true); setMessage(''); }}>Edit candidate profile</button>}
+          {cvProfile && <button className="text-button" type="button" onClick={onDownload}>Export JSON <Icon name="download" size={14} /></button>}
         </>}
       </div>
     </div>
     {job.candidate_match_status === 'needs_review' && <CandidateMatches job={job} onAssign={onAssign} onCreateCandidate={onCreateCandidate} />}
     {job.candidate_id && <Link className="candidate-result-link" to={`/candidates/${job.candidate_id}`}>Open candidate profile</Link>}
     {message && <p className={message === 'Saved' ? 'save-message' : 'save-message save-error'} role="status">{message}</p>}
-    {Object.entries(job.profile).filter(([key, value]) => !hidden.has(key) && (editing || present(value))).map(([key, value]) =>
+    {editing && <h3>Candidate profile</h3>}
+    {!shownProfile && <p className="missing">No structured details saved for this CV.</p>}
+    {Object.entries(shownProfile || {}).filter(([key, value]) => !hidden.has(key) && (editing || present(value))).map(([key, value]) =>
       <section className="result-section" key={key}>
         <h3>{label(key)}{Array.isArray(value) && <span className="count">{value.length}</span>}</h3>
         {editing

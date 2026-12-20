@@ -143,10 +143,18 @@ def test_pipeline_migration_preserves_applications_and_history(database_path):
                 "current": current,
                 "now": now,
             })
-    engine.dispose()
-
+    command.upgrade(config, "0013_simplify_job_requirements")
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE applications SET manual_priority = 4"))
+    with pytest.raises(RuntimeError, match="Export existing application priorities"):
+        command.upgrade(config, "head")
+    with engine.begin() as connection:
+        assert connection.scalar(text("SELECT COUNT(manual_priority) FROM applications")) == 2
+        connection.execute(text("UPDATE applications SET manual_priority = NULL"))
     command.upgrade(config, "head")
-    engine = create_engine(f"sqlite:///{database_path.as_posix()}")
+    assert "manual_priority" not in {
+        column["name"] for column in inspect(engine).get_columns("applications")
+    }
     with engine.connect() as connection:
         rows = connection.execute(text("""
             SELECT applications.id, applications.status, job_stages.name AS stage_name
@@ -290,3 +298,34 @@ def test_migration_preserves_legacy_extraction(database_path):
     }
     engine.dispose()
 
+
+
+def test_requirement_migration_preserves_description_and_required(database_path):
+    config = alembic_config(database_path)
+    command.upgrade(config, "0012_remove_candidate_features")
+    engine = create_engine(f"sqlite:///{database_path.as_posix()}")
+    with engine.begin() as connection:
+        connection.execute(text("""
+            INSERT INTO jobs (id, title, description, status, created_at, updated_at)
+            VALUES ('job', 'Developer', '', 'open', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        """))
+        connection.execute(text("""
+            INSERT INTO job_requirements (
+                id, job_id, requirement_type, value, importance, required, position,
+                created_at, updated_at
+            ) VALUES ('req', 'job', 'skill', :value, 5, 1, 2, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        """), {"value": json.dumps({
+            "label": "Python", "description": "Build APIs", "target_value": "Advanced",
+            "minimum_value": 2, "evidence_policy": "cv",
+        })})
+
+    command.upgrade(config, "head")
+    assert not {"value", "importance"} & {
+        item["name"] for item in inspect(engine).get_columns("job_requirements")
+    }
+    with engine.connect() as connection:
+        requirement = connection.execute(text(
+            "SELECT id, job_id, label, description, required, position FROM job_requirements"
+        )).one()
+        assert tuple(requirement) == ("req", "job", "Python", "Build APIs", 1, 2)
+    engine.dispose()

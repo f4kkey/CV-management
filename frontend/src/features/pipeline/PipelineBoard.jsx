@@ -14,7 +14,7 @@ function StageColumn({ stage, children, count, disabled }) {
   </section>;
 }
 
-export default function PipelineBoard({ stages, stageFilter, applications, busy, history, onMove, onAction, onHistory }) {
+export default function PipelineBoard({ stages, stageFilter, applications, busy, history, onMove, onAction, onHistory, onInspect }) {
   const [dragged, setDragged] = useState(null);
   const disabled = busy || !['open', 'paused'].includes(applications[0]?.job.status || 'open');
   function stageCoordinates(event, { currentCoordinates, context }) {
@@ -46,7 +46,7 @@ export default function PipelineBoard({ stages, stageFilter, applications, busy,
         return <StageColumn key={stage.id} stage={stage} count={items.length} disabled={disabled}>
           {items.map(application => <ApplicationCard key={application.id} application={application}
             stages={stages} busy={busy} history={history[application.id]}
-            onMove={onMove} onAction={onAction} onHistory={onHistory} />)}
+            onMove={onMove} onAction={onAction} onInspect={onInspect} onHistory={onHistory} />)}
           {!items.length && <p className="pipeline-empty">No applications on this page.</p>}
         </StageColumn>;
       })}

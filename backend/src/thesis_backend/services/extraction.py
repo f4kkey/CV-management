@@ -49,6 +49,8 @@ def job_to_dict(job: ExtractionJob) -> dict:
     result = {
         "id": job.id,
         "filename": document.filename,
+        "document_id": document.id,
+        "document_profile": document.profile,
         "status": job.status,
         "source_url": f"/api/extractions/{job.id}/original",
         "candidate_id": document.candidate_id,

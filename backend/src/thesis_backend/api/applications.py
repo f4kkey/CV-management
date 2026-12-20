@@ -19,6 +19,7 @@ from thesis_backend.schemas.domain import (
     ApplicationUpdate,
     DispositionReasonRead,
     JobApplicationCreate,
+    ManualJobApplicationCreate,
 )
 from thesis_backend.services import applications as application_service
 
@@ -46,6 +47,13 @@ def commit_or_error(db: Session, action):
         raise HTTPException(409, detail={
             "code": "duplicate_application",
             "application_id": error.application_id,
+            "message": str(error),
+        }) from error
+    except application_service.ExistingCandidateError as error:
+        db.rollback()
+        raise HTTPException(409, detail={
+            "code": "existing_candidate",
+            "candidate_ids": error.candidate_ids,
             "message": str(error),
         }) from error
     except application_service.ApplicationCvConflictError as error:
@@ -82,7 +90,6 @@ def list_for(
     stage_id: str | None,
     status: str | None,
     q: str | None,
-    priority: int | None,
     source: str | None,
     sort: str,
     direction: str,
@@ -96,7 +103,6 @@ def list_for(
         stage_id=stage_id,
         status=status,
         q=q,
-        priority=priority,
         source=source,
         sort=sort,
         direction=direction,
@@ -112,9 +118,8 @@ def list_all_applications(
     stage_id: str | None = None,
     status: Literal["active", "hired", "rejected", "withdrawn"] | None = None,
     q: str | None = None,
-    priority: int | None = Query(default=None, ge=1, le=5),
     source: str | None = Query(default=None, max_length=100),
-    sort: Literal["stage_changed_at", "applied_at", "priority", "stage", "status"] = "stage_changed_at",
+    sort: Literal["stage_changed_at", "applied_at", "stage", "status"] = "stage_changed_at",
     direction: Literal["asc", "desc"] = "desc",
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=100),
@@ -126,7 +131,6 @@ def list_all_applications(
         stage_id=stage_id,
         status=status,
         q=q,
-        priority=priority,
         source=source,
         sort=sort,
         direction=direction,
@@ -203,7 +207,8 @@ def change_stage(
     commit_or_error(
         db,
         lambda: application_service.change_stage(
-            db, application, payload.stage_id, payload.note
+            db, application, payload.stage_id, payload.note,
+            expected_stage_id=payload.expected_stage_id, next_only=payload.next_only,
         ),
     )
     return application_service.application_payload(require_application(db, application_id))
@@ -299,11 +304,10 @@ def list_disposition_reasons(
 def list_job_applications(
     job_id: str,
     stage_id: str | None = None,
-    status: Literal["active", "hired", "rejected", "withdrawn"] | None = None,
+    status: Literal["active", "completed", "hired", "rejected", "withdrawn"] | None = None,
     q: str | None = None,
-    priority: int | None = Query(default=None, ge=1, le=5),
     source: str | None = Query(default=None, max_length=100),
-    sort: Literal["stage_changed_at", "applied_at", "priority", "stage", "status"] = "stage_changed_at",
+    sort: Literal["stage_changed_at", "applied_at", "stage", "status"] = "stage_changed_at",
     direction: Literal["asc", "desc"] = "desc",
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=100),
@@ -317,7 +321,6 @@ def list_job_applications(
         stage_id=stage_id,
         status=status,
         q=q,
-        priority=priority,
         source=source,
         sort=sort,
         direction=direction,
@@ -329,9 +332,14 @@ def list_job_applications(
 @job_router.post("/{job_id}/applications", response_model=ApplicationRead, status_code=201)
 def create_job_application(
     job_id: str,
-    payload: JobApplicationCreate,
+    payload: JobApplicationCreate | ManualJobApplicationCreate,
     db: Session = Depends(get_db),
 ):
+    if isinstance(payload, ManualJobApplicationCreate):
+        application = commit_or_error(
+            db, lambda: application_service.create_manual_application(db, job_id, payload)
+        )
+        return application_service.application_payload(require_application(db, application.id))
     return create_application(
         ApplicationCreate(job_id=job_id, **payload.model_dump()), db
     )
@@ -340,6 +348,7 @@ def create_job_application(
 @candidate_router.get("/{candidate_id}/applications", response_model=ApplicationPage)
 def list_candidate_applications(
     candidate_id: str,
+    job_id: str | None = None,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=100),
     db: Session = Depends(get_db),
@@ -349,10 +358,10 @@ def list_candidate_applications(
     return list_for(
         db,
         candidate_id=candidate_id,
+        job_id=job_id,
         stage_id=None,
         status=None,
         q=None,
-        priority=None,
         source=None,
         sort="stage_changed_at",
         direction="desc",

@@ -25,19 +25,16 @@ export default function JobProcessSummary({ job }) {
 
   return <section className="detail-card process-summary">
     <div className="card-heading process-summary-heading">
-      <div><h2>Hiring process</h2><p>These stages define how applications move through this job.</p></div>
-      <div><button className="secondary" type="button" onClick={() => setEditing(value => !value)}>{editing ? 'Done' : 'Configure stages'}</button><Link className="button" to={`/pipeline?job=${job.id}`}>Open pipeline</Link></div>
+      <h2>Hiring process</h2>
+      {['draft', 'open', 'paused'].includes(job.status) && <button className="secondary" type="button"
+        onClick={() => setEditing(value => !value)}>{editing ? 'Done' : 'Configure stages'}</button>}
     </div>
     {error && <div className="error" role="alert">{error}</div>}
     {loading ? <div className="loading-row">Loading hiring stages…</div> : <>
-      <div className="process-stage-list">
-        {stages.map((stage, index) => <React.Fragment key={stage.id}>
-          <article><span>{index + 1}</span><div><strong>{stage.name}</strong><small>{stage.is_initial ? 'Entry stage' : stage.kind === 'offer' ? 'Offer stage' : 'Active stage'}</small></div><b>{stage.application_count}</b></article>
-          {index < stages.length - 1 && <i className="process-connector" aria-hidden="true" />}
-        </React.Fragment>)}
-      </div>
-      <div className="process-summary-stats"><span><strong>{job.active_application_count}</strong> active applications</span><span><strong>{job.hired_count}</strong> hired</span><span><strong>{stages.length}</strong> stages</span></div>
-      {editing && <StageSettings job={job} stages={stages} busy={loading} onChanged={loadStages} onError={setError} />}
+      {editing ? <StageSettings job={job} stages={stages} busy={loading} onChanged={loadStages} onError={setError} />
+        : <ol className="job-steps">{stages.map(stage => <li key={stage.id}>
+            {job.status === 'draft' ? stage.name : <Link to={'/pipeline?' + new URLSearchParams({ job: job.id, stage: stage.id })}>{stage.name}</Link>}
+          </li>)}</ol>}
     </>}
   </section>;
 }

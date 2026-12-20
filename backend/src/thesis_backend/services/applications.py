@@ -15,7 +15,12 @@ from thesis_backend.models import (
     Job,
     JobStage,
 )
-from thesis_backend.schemas.domain import ApplicationCreate, ApplicationUpdate
+from thesis_backend.schemas.domain import (
+    ApplicationCreate,
+    ApplicationUpdate,
+    ManualJobApplicationCreate,
+)
+from thesis_backend.services import candidates as candidate_service
 from thesis_backend.services import object_storage
 from thesis_backend.services.extraction import ACTIVE_STATUSES
 
@@ -37,6 +42,12 @@ class ApplicationCvConflictError(ApplicationConflictError):
 
 class ApplicationStorageError(RuntimeError):
     pass
+
+
+class ExistingCandidateError(ApplicationConflictError):
+    def __init__(self, candidate_ids: list[str]):
+        super().__init__("An existing candidate has this email or phone. Select the candidate before adding the application.")
+        self.candidate_ids = candidate_ids
 
 
 class DuplicateApplicationError(ApplicationConflictError):
@@ -229,7 +240,10 @@ def create_application(db: Session, payload: ApplicationCreate) -> Application:
         raise DuplicateApplicationError(duplicate)
     candidate = require_candidate(db, payload.candidate_id)
     job = require_open_job(db, payload.job_id)
-    document = require_candidate_document(db, candidate.id, payload.cv_document_id)
+    document = (
+        require_candidate_document(db, candidate.id, payload.cv_document_id)
+        if payload.cv_document_id else None
+    )
     stage = initial_stage(db, job.id)
     now = datetime.now(timezone.utc)
     application = Application(
@@ -239,7 +253,6 @@ def create_application(db: Session, payload: ApplicationCreate) -> Application:
         current_stage=stage,
         status="active",
         source=clean_note(payload.source),
-        manual_priority=payload.manual_priority,
         applied_at=now,
         stage_changed_at=now,
         status_changed_at=now,
@@ -259,6 +272,26 @@ def create_application(db: Session, payload: ApplicationCreate) -> Application:
     )
     db.flush()
     return application
+
+
+def create_manual_application(
+    db: Session, job_id: str, payload: ManualJobApplicationCreate
+) -> Application:
+    require_open_job(db, job_id)
+    profile = {
+        "personal_information": {
+            "full_name": payload.full_name,
+            "emails": [payload.email] if payload.email else [],
+            "phones": [payload.phone] if payload.phone else [],
+        },
+    }
+    matches = candidate_service.find_contact_matches(db, profile)
+    if matches:
+        raise ExistingCandidateError([candidate.id for candidate in matches])
+    candidate = candidate_service.create_candidate(db, profile, source="recruiter")
+    return create_application(
+        db, ApplicationCreate(candidate_id=candidate.id, job_id=job_id, source=payload.source)
+    )
 
 
 def update_application(
@@ -292,8 +325,6 @@ def update_application(
             application.cv_document = document
     if "source" in fields:
         application.source = clean_note(payload.source)
-    if "manual_priority" in fields:
-        application.manual_priority = payload.manual_priority
     db.flush()
     return application
 
@@ -340,6 +371,9 @@ def change_stage(
     application: Application,
     stage_id: str,
     note: str | None,
+    *,
+    expected_stage_id: str | None = None,
+    next_only: bool = False,
 ) -> Application:
     ensure_processable(application)
     if application.status != "active":
@@ -347,6 +381,15 @@ def change_stage(
             "Reopen this terminal application before changing its stage."
         )
     stage = require_stage(db, application, stage_id)
+    if expected_stage_id is not None and application.current_stage_id != expected_stage_id:
+        raise ApplicationConflictError("This application has moved. Review its current step before continuing.")
+    if next_only:
+        from thesis_backend.services.jobs import active_stages
+
+        stages = active_stages(application.job)
+        transitions = {current.id: following.id for current, following in zip(stages, stages[1:])}
+        if expected_stage_id is None or transitions.get(application.current_stage_id) != stage.id:
+            raise ApplicationConflictError("The next step has changed. Refresh the pipeline and try again.")
     if application.current_stage_id == stage.id:
         return application
     now = datetime.now(timezone.utc)
@@ -463,7 +506,6 @@ def list_applications(
     stage_id: str | None = None,
     status: str | None = None,
     q: str | None = None,
-    priority: int | None = None,
     source: str | None = None,
     sort: str = "stage_changed_at",
     direction: str = "desc",
@@ -477,10 +519,10 @@ def list_applications(
         conditions.append(Application.candidate_id == candidate_id)
     if stage_id:
         conditions.append(Application.current_stage_id == stage_id)
-    if status:
+    if status == "completed":
+        conditions.append(Application.status.in_(TERMINAL_STATUSES))
+    elif status:
         conditions.append(Application.status == status)
-    if priority is not None:
-        conditions.append(Application.manual_priority == priority)
     if source and source.strip():
         conditions.append(Application.source.ilike(f"%{' '.join(source.split())}%"))
     statement = select(Application)
@@ -503,7 +545,6 @@ def list_applications(
         order = {
             "stage_changed_at": Application.stage_changed_at,
             "applied_at": Application.applied_at,
-            "priority": Application.manual_priority,
             "status": Application.status,
         }[sort]
     order = order.asc() if direction == "asc" else order.desc()
@@ -541,6 +582,7 @@ def application_payload(application: Application) -> dict[str, Any]:
         "candidate": {
             "id": application.candidate.id,
             "full_name": application.candidate.full_name,
+            "primary_email": application.candidate.primary_email,
             "current_position": application.candidate.current_position,
             "location": application.candidate.location,
         },
@@ -556,7 +598,6 @@ def application_payload(application: Application) -> dict[str, Any]:
         "status": application.status,
         "disposition_reason": reason_payload(application.disposition_reason),
         "source": application.source,
-        "manual_priority": application.manual_priority,
         "applied_at": application.applied_at,
         "stage_changed_at": application.stage_changed_at,
         "status_changed_at": application.status_changed_at,

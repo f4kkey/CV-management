@@ -15,15 +15,12 @@ def create_job(client, title="Backend Engineer"):
     return response.json()
 
 
-def requirement(label="Python", required=True, weight=5):
+def requirement(label="Python", required=True):
     return {
         "category": "skill",
         "label": label,
         "description": "Demonstrated production experience",
         "required": required,
-        "weight": weight,
-        "target_value": "advanced",
-        "evidence_policy": "profile",
     }
 
 
@@ -34,8 +31,8 @@ def test_job_crud_requirements_order_and_lifecycle(app_client):
     assert job["status"] == "draft"
     assert job["requirements"] == []
 
-    cannot_open = client.post(f"/api/jobs/{job_id}/open")
-    assert cannot_open.status_code == 409
+    opened_without_requirements = client.post(f"/api/jobs/{job_id}/open")
+    assert opened_without_requirements.status_code == 200
 
     python = client.post(
         f"/api/jobs/{job_id}/requirements",
@@ -44,7 +41,7 @@ def test_job_crud_requirements_order_and_lifecycle(app_client):
     assert python.status_code == 201
     sql = client.post(
         f"/api/jobs/{job_id}/requirements",
-        json=requirement("SQL", required=False, weight=3),
+        json=requirement("SQL", required=False),
     )
     assert sql.status_code == 201
     duplicate = client.post(
@@ -55,7 +52,15 @@ def test_job_crud_requirements_order_and_lifecycle(app_client):
 
     detail = client.get(f"/api/jobs/{job_id}").json()
     assert [item["label"] for item in detail["requirements"]] == ["Python", "SQL"]
-    assert sum(item["normalized_weight"] for item in detail["requirements"]) == 1
+    assert set(python.json()) == {
+        "id", "job_id", "category", "label", "description",
+        "required", "position", "created_at", "updated_at",
+    }
+    updated = client.patch(
+        f"/api/jobs/{job_id}/requirements/{sql.json()['id']}",
+        json=requirement("SQL", required=False),
+    )
+    assert updated.json()["position"] == 1
 
     reordered = client.put(
         f"/api/jobs/{job_id}/requirements/order",
@@ -70,8 +75,8 @@ def test_job_crud_requirements_order_and_lifecycle(app_client):
     assert client.delete(
         f"/api/jobs/{job_id}/requirements/{python.json()['id']}"
     ).status_code == 204
-    blocked_last = client.delete(f"/api/jobs/{job_id}/requirements/{sql.json()['id']}")
-    assert blocked_last.status_code == 409
+    deleted_last = client.delete(f"/api/jobs/{job_id}/requirements/{sql.json()['id']}")
+    assert deleted_last.status_code == 204
     assert client.post(f"/api/jobs/{job_id}/close").json()["status"] == "closed"
     archived = client.post(f"/api/jobs/{job_id}/archive")
     assert archived.json()["status"] == "archived"
